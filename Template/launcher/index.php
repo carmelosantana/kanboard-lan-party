@@ -1,17 +1,17 @@
 <div class="lp-launcher">
 <?php if ($hero === null): ?>
-    <p class="lp-empty"><?= t('No games installed') ?></p>
+    <?= $this->lanpartyKit->empty(t('No games installed'), '') ?>
 <?php else: ?>
-    <section class="lp-hero">
-        <img class="lp-hero-art" src="<?= $this->text->e($this->url->dir().$hero['base_url'].($hero['art']['hero'] ?? $hero['art']['cover'])) ?>" alt="">
-        <div class="lp-hero-body">
-            <h1 class="lp-hero-title"><?= $this->text->e($hero['title']) ?></h1>
+    <div data-slot="stage" data-kind="hero">
+        <img data-slot="media-hero-art" src="<?= $this->text->e($this->url->dir().$hero['base_url'].($hero['art']['hero'] ?? $hero['art']['cover'])) ?>" alt="">
+        <div data-slot="media-hero-body">
+            <h2><?= $this->text->e($hero['title']) ?></h2>
             <?php if (! empty($hero['tagline'])): ?>
-                <p class="lp-tagline"><?= $this->text->e($hero['tagline']) ?></p>
+                <p><?= $this->text->e($hero['tagline']) ?></p>
             <?php endif ?>
-            <?= $this->url->link(t('Play'), 'LauncherController', 'game', ['plugin' => 'LanParty', 'slug' => $hero['slug']], false, 'lp-button') ?>
+            <a class="btn btn-blue" href="<?= $this->url->href('LauncherController', 'game', ['plugin' => 'LanParty', 'slug' => $hero['slug']]) ?>"><?= t('Play') ?></a>
         </div>
-    </section>
+    </div>
     <?php foreach ($rows as $label => $games): ?>
         <?= $this->render('LanParty:launcher/row', ['label' => $label, 'games' => $games, 'bests' => $bests]) ?>
     <?php endforeach ?>
