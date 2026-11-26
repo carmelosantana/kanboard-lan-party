@@ -278,9 +278,9 @@ class LauncherControllerTest extends Base
         $html = $this->render('game', ['slug' => 'arcade']);
         $this->assertMatchesRegularExpression('/<a [^>]*period=all[^>]*aria-current="page"[^>]*>All time<\/a>/', $html);
         $this->assertMatchesRegularExpression('/<a [^>]*period=week[^>]*>This week<\/a>/', $html);
-        $this->assertSame(1, substr_count($html, '<td class="lp-board-score">640</td>'));
+        $this->assertSame(1, substr_count($html, '<td data-col="score">640</td>'));
         $this->assertStringNotContainsString('aria-label="Mode"', $html);
-        $this->assertStringNotContainsString('lp-boards', $this->render('game', ['slug' => 'saltroad']));
+        $this->assertStringNotContainsString('data-col="score"', $this->render('game', ['slug' => 'saltroad']));
     }
 
     // D5. Kills: raising the ten-player cap or using the requested limit to set it.
@@ -296,7 +296,7 @@ class LauncherControllerTest extends Base
         $query = ['slug' => 'arcade'];
         foreach ([$query, $query + ['limit' => '50']] as $params) {
             $html = $this->render('game', $params);
-            preg_match_all('/<td class="lp-board-score">(\d+)<\/td>/', $html, $scoresInRows);
+            preg_match_all('/<td data-col="score">(\d+)<\/td>/', $html, $scoresInRows);
             $this->assertSame(range(611, 602), array_map('intval', $scoresInRows[1]));
         }
     }
@@ -318,9 +318,9 @@ class LauncherControllerTest extends Base
         }
 
         $html = $this->render('game', ['slug' => 'arcade', 'season' => 'archived', 'mode' => 'hard', 'list' => 'bots', 'period' => 'week']);
-        $this->assertStringContainsString('<td class="lp-board-score">611</td>', $html);
+        $this->assertStringContainsString('<td data-col="score">611</td>', $html);
         foreach ([612, 613, 614, 615] as $score) {
-            $this->assertStringNotContainsString('<td class="lp-board-score">'.$score.'</td>', $html);
+            $this->assertStringNotContainsString('<td data-col="score">'.$score.'</td>', $html);
         }
         $this->assertMatchesRegularExpression('/<form [^>]*method="get"[^>]*>.*?<select [^>]*name="season"[^>]*>.*?<option value="current">.*?<option value="archived" selected>.*?<button [^>]*type="submit"/s', $html);
         $this->assertMatchesRegularExpression('/<a [^>]*season=archived&amp;mode=hard&amp;list=bots&amp;period=week[^>]*aria-current="page"[^>]*>Bots<\/a>/', $html);
@@ -345,9 +345,9 @@ class LauncherControllerTest extends Base
         $this->container['lanpartyScores']->record('arcade', 2, 609, [
             'mode' => 'classic', 'season' => '', 'run_ref' => 'old-empty-season',
         ]);
-        $this->assertStringContainsString('<td class="lp-board-score">610</td>', $this->render('game', ['slug' => 'arcade']));
+        $this->assertStringContainsString('<td data-col="score">610</td>', $this->render('game', ['slug' => 'arcade']));
         $html = $this->render('game', ['slug' => 'arcade', 'season' => 'unknown', 'mode' => 'unknown', 'list' => 'unknown', 'period' => 'unknown']);
-        $this->assertStringContainsString('<td class="lp-board-score">610</td>', $html);
+        $this->assertStringContainsString('<td data-col="score">610</td>', $html);
         $this->assertStringContainsString('<option value="current" selected>', $html);
         foreach (['Classic', 'Humans', 'All time'] as $label) {
             $this->assertMatchesRegularExpression('/<a [^>]*aria-current="page"[^>]*>'.preg_quote($label, '/').'<\/a>/', $html);
@@ -381,7 +381,7 @@ class LauncherControllerTest extends Base
         $this->withScoringModes('launchy', [['id' => 'classic', 'label' => 'Classic']]);
         $this->container['lanpartyScores']->record('launchy', 2, 620, ['mode' => 'classic', 'season' => 'current', 'run_ref' => 'launchy-run']);
         $html = $this->render('game', ['slug' => 'launchy']);
-        $this->assertStringContainsString('<td class="lp-board-score">620</td>', $html);
+        $this->assertStringContainsString('<td data-col="score">620</td>', $html);
         $this->assertStringNotContainsString('aria-label="Mode"', $html);
         $this->assertStringNotContainsString('lanparty-host.js', $html);
         $this->assertSame(0, $this->container['db']->table(RunModel::TABLE)->count());
@@ -403,7 +403,7 @@ class LauncherControllerTest extends Base
     /** Play button data-lp-* attribute => decoded value, or null when absent. */
     private function playAttr(string $html, string $name): ?string
     {
-        return preg_match('/<button[^>]*class="lp-button lp-play"[^>]*\sdata-lp-'.$name.'="([^"]*)"/s', $html, $m)
+        return preg_match('/<button[^>]*class="btn btn-blue lp-play"[^>]*\sdata-lp-'.$name.'="([^"]*)"/s', $html, $m)
             ? html_entity_decode($m[1], ENT_QUOTES)
             : null;
     }
@@ -417,8 +417,7 @@ class LauncherControllerTest extends Base
             (new ScoreModel($this->container))->submit($game, 2, 640, $level, null, null, 1000 + $i * 10);
         }
         $html = $this->render('game', ['slug' => 'arcade', 'level' => 'l-1.x_', 'seed' => 's1', 'from' => '2']);
-        $this->assertStringContainsString('Beat Amy’s best: 640', $html);
-        $this->assertStringContainsString('l-1.x_', $html);
+        $this->assertMatchesRegularExpression('/data-slot="callout" data-tone="info"[^>]*>\s*<strong>Beat Amy’s best: 640<\/strong>\s*<span>Level l-1.x_ · Seed s1<\/span>/', $html);
         $this->assertCspSafe($html);
 
         $none = [
