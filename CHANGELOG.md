@@ -9,7 +9,8 @@
   so pages fit a phone; core's theme styles the rest, and callouts carry core's alert classes.
 - The play overlay is a kit stage with a floating bar and core buttons; `lanparty.css` keeps only its geometry.
   Left and Right still move between the cards of a row.
-- `plugin.json` recommends Harbor 2.1.0. No gameplay, SDK or endpoint change.
+- `plugin.json` recommends Harbor 2.1.0. No gameplay or endpoint change, and the SDK is unchanged: the bundled
+  games load it as `lanparty-sdk.js?v=0.3.0`, a cache-bust only. Third-party games need no change.
 
 ## 0.4.0 — 2026-12-01
 
