@@ -91,12 +91,14 @@ class MediaContractTest extends Base
     {
         $this->mode($mode);
         $html = $this->render('index');
+        // First, so attribute order (tabindex before data-kind) cannot slip past it.
+        $this->assertSame(1, substr_count($html, 'data-kind="hero"'));
+        $this->assertSame(0, $this->heroesWithTabindex($html), 'a hero is not focusable');
         $this->assertStringContainsString('src="/plugins/scored/Games/arcade/cover.svg"', $html);
         $this->assertMatchesRegularExpression('/<li data-slot="media-card" data-ratio="poster">\s*<a data-slot="media-card-link" href="\/\?controller=LauncherController&amp;action=game&amp;plugin=LanParty&amp;slug=arcade">\s*<span data-slot="media-card-art"><img src="\/plugins\/scored\/Games\/arcade\/cover.svg" alt="" loading="lazy" decoding="async"><\/span>/', $html);
         $this->assertSame(1, substr_count($html, 'data-layout="strip"'));
         $this->assertMatchesRegularExpression('/<section>\s*<h2>LAN Party Originals<\/h2>\s*<ul data-slot="media-grid" data-layout="strip" aria-label="LAN Party Originals">/', $html);
         $this->assertMatchesRegularExpression('/<div data-slot="stage" data-kind="hero">/', $html);
-        $this->assertDoesNotMatchRegularExpression('/<[^>]*data-kind="hero"[^>]*tabindex/', $html);
         $this->assertMatchesRegularExpression('/data-slot="media-hero-body">.*?<a class="btn btn-blue" href="\/\?controller=LauncherController&amp;action=game&amp;plugin=LanParty&amp;slug=[a-z]+">Play<\/a>/s', $html);
         $this->assertStringNotContainsString('lp-hero', $html);
         $this->assertStringNotContainsString('lp-card', $html);
@@ -133,5 +135,14 @@ class MediaContractTest extends Base
         $this->container['lanpartyGames'] = array_merge($this->container['lanpartyGames'], [['plugin' => 'engines', 'path' => __DIR__.'/fixtures/games/engines/Games/doomish']]);
         unset($this->container['gameRegistry']);
         $this->container['gameRegistry'] = fn ($c) => new \Kanboard\Plugin\LanParty\Model\GameRegistry($c, __DIR__.'/fixtures/games');
+    }
+
+    private function heroesWithTabindex(string $html): int
+    {
+        $doc = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8">'.$html);
+        libxml_clear_errors();
+        return (new DOMXPath($doc))->query('//*[@data-kind="hero"][@tabindex]')->length;
     }
 }

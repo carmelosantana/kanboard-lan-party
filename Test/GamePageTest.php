@@ -131,6 +131,9 @@ class GamePageTest extends Base
         $id = (new \Kanboard\Model\UserModel($this->container))->create(['username' => 'evil', 'name' => $hostile]);
         (new ScoreModel($this->container))->submit($this->container['gameRegistry']->get('arcade'), $id, 640, '3', null, null);
         $html = $this->render(['slug' => 'arcade', 'level' => '3', 'seed' => 'abc', 'from' => (string) $id]);
+        // First, so attribute order (tabindex before data-kind) cannot slip past it.
+        $this->assertSame(1, substr_count($html, 'data-kind="hero"'));
+        $this->assertSame(0, $this->heroesWithTabindex($html), 'a hero is not focusable');
 
         $this->assertStringNotContainsString('<img src=x', $html);
         $this->assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)[^>]*>/i', $html);
@@ -142,7 +145,6 @@ class GamePageTest extends Base
         $this->assertStringNotContainsString('&amp;lt;', $html);
 
         $this->assertMatchesRegularExpression('/<div data-slot="stage" data-kind="hero">\s*<img data-slot="media-hero-art" src="\/plugins\/scored\/Games\/arcade\/cover.svg" alt="">\s*<div data-slot="media-hero-body">/', $html);
-        $this->assertDoesNotMatchRegularExpression('/<[^>]*data-kind="hero"[^>]*tabindex/', $html);
         $this->assertMatchesRegularExpression('/data-slot="media-hero-body">.*?<h2>Arcade<\/h2>.*?<button type="button" class="btn btn-blue lp-play"/s', $html);
         $this->assertMatchesRegularExpression('/<p><small>Code licence: MIT · Content licence: CC-BY-4.0<\/small><\/p>/', $html);
         $this->assertMatchesRegularExpression('/<section>\s*<h3>All time<\/h3>\s*<table>/', $html);
@@ -151,5 +153,14 @@ class GamePageTest extends Base
         $empty = $this->render(['slug' => 'saltroad']);
         $this->assertMatchesRegularExpression('/<h3>All time<\/h3>\s*<div data-slot="empty">\s*<h3>No scores yet<\/h3>/', $empty);
         $this->assertStringNotContainsString('data-slot="callout"', $empty);
+    }
+
+    private function heroesWithTabindex(string $html): int
+    {
+        $doc = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8">'.$html);
+        libxml_clear_errors();
+        return (new DOMXPath($doc))->query('//*[@data-kind="hero"][@tabindex]')->length;
     }
 }
