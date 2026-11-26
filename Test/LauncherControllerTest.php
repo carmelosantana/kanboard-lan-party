@@ -1,6 +1,7 @@
 <?php
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/EndpointHarness.php';
+require_once __DIR__.'/HarborFixture.php';
 
 use KanboardTests\units\Base;
 use Kanboard\Core\Controller\PageNotFoundException;
@@ -16,6 +17,7 @@ use Kanboard\Plugin\LanParty\Plugin;
 class LauncherControllerTest extends Base
 {
     use EndpointHarness;
+    use LanPartyHarborFixture;
 
     private const ENGINE = ['plugin' => 'engines', 'path' => __DIR__.'/fixtures/games/engines/Games/doomish'];
 
@@ -26,12 +28,19 @@ class LauncherControllerTest extends Base
         $this->setUpEndpoints();
     }
 
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+        $this->releaseContainer();
+    }
+
     private function render(string $action, array $get = []): string
     {
         $this->get($get);
         $html = '';
         $resp = $this->createMock(Response::class);
         $resp->method('html')->willReturnCallback(function ($out) use (&$html) { $html = (string) $out; });
+        unset($this->container['response']);
         $this->container['response'] = $resp;
         (new LauncherController($this->container))->$action();
         return $html;
@@ -493,12 +502,37 @@ class LauncherControllerTest extends Base
         $this->assertStringContainsString($js, $this->render('game', ['slug' => 'arcade']));
     }
 
-    // Kills: injecting lanparty.css sitewide instead of only on launcher pages.
-    public function testCssOnlyOnLauncherPages(): void
+    /** @return array<string, array{string, string, array}> */
+    public static function launcherPages(): array
     {
+        $cases = [];
+        foreach (array_keys(self::modes()) as $mode) {
+            $cases["$mode index"] = [$mode, 'index', []];
+            $cases["$mode game"] = [$mode, 'game', ['slug' => 'arcade']];
+        }
+        return $cases;
+    }
+
+    /**
+     * Kills: injecting lanparty.css sitewide instead of only on launcher pages, and hooking the fallback without the
+     * harbor() check (Harbor >= 2.1.0 styles the media markup itself).
+     *
+     * @dataProvider launcherPages
+     */
+    public function testCssOnlyOnLauncherPages(string $mode, string $action, array $get): void
+    {
+        $this->mode($mode);
         $css = 'plugins/LanParty/Assets/css/lanparty.css';
-        $this->assertStringNotContainsString($css, $this->container['helper']->hook->asset('css', 'template:layout:css'));
-        $this->assertStringContainsString($css, $this->render('index'));
+        $fallback = 'plugins/LanParty/Assets/css/lanparty-fallback.css';
+        $sitewide = $this->container['helper']->hook->asset('css', 'template:layout:css');
+        $this->assertStringNotContainsString($css, $sitewide);
+        $this->assertStringNotContainsString($fallback, $sitewide);
+        $html = $this->render($action, $get);
+        $this->assertSame(1, substr_count($html, $css));
+        $this->assertSame($mode === 'harbor' ? 0 : 1, substr_count($html, $fallback));
+        if ($mode !== 'harbor') {
+            $this->assertLessThan(strpos($html, $fallback), strpos($html, $css), 'the fallback loads after lanparty.css');
+        }
     }
 
     // Kills: dropping a frozen launcher route or wiring it to the wrong action.

@@ -131,10 +131,14 @@ class LauncherController extends BaseController
         return compact('seasons', 'tabs', 'selected', 'rows', 'path', 'params');
     }
 
-    // The stylesheet and host bridge are attached here, not in Plugin::initialize(), so only launcher pages load them.
+    // The stylesheets and host bridge are attached here, not in Plugin::initialize(), so only launcher pages load them.
+    // They come after Harbor's kit; the fallback lays out the media markup when Harbor 2.1.0's media module does not.
     private function render(string $template, array $params, bool $loadHost = true): void
     {
         $this->hook->on('template:layout:css', ['template' => 'plugins/LanParty/Assets/css/lanparty.css']);
+        if (! $this->helper->lanpartyKit->harbor()) {
+            $this->hook->on('template:layout:css', ['template' => 'plugins/LanParty/Assets/css/lanparty-fallback.css']);
+        }
         if ($loadHost) {
             $this->hook->on('template:layout:js', ['template' => 'plugins/LanParty/Assets/js/lanparty-host.js']);
         }
