@@ -12,6 +12,8 @@ exactly `LanParty`. Iframe games load the SDK from `../../../LanParty/Assets/js/
 - Kanboard >= 1.2.47
 - PHP >= 8.4
 - Recommended: the Agents plugin (>= 0.5.0) identifies agent accounts for the Bots list.
+- Recommended: Harbor (>= 2.1.0) draws the game library with the suite's design system. Without it the launcher
+  falls back to core styles.
 
 ## Web server
 

@@ -13,9 +13,16 @@ class PluginVersionTest extends Base
         $this->assertSame('0.4.0', $json['version']);
         $this->assertSame($json['version'], (new Plugin($this->container))->getPluginVersion());
         $this->assertSame([], $json['requires']);
+        $this->assertSame(['Agents', 'Harbor'], array_column($json['recommends'], 'plugin'));
         $this->assertSame(
-            [['plugin' => 'Agents', 'min_version' => '0.5.0', 'reason' => 'keeps agent users off the leaderboards']],
-            $json['recommends']
+            ['plugin' => 'Agents', 'min_version' => '0.5.0', 'reason' => 'keeps agent users off the leaderboards'],
+            $json['recommends'][0]
         );
+        $this->assertSame(
+            ['plugin' => 'Harbor', 'min_version' => '2.1.0', 'reason' => 'draws the game library with the suite\'s design system'],
+            $json['recommends'][1]
+        );
+        $this->assertSame('2.1.0', Plugin::HARBOR_MIN);
+        $this->assertSame(Plugin::HARBOR_MIN, $json['recommends'][1]['min_version']);
     }
 }
