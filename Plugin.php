@@ -3,12 +3,18 @@ namespace Kanboard\Plugin\LanParty;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\LanParty\Helper\LanPartyKitHelper;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
 
 class Plugin extends Base
 {
+    /** The Harbor whose media module the launcher's markup follows (plugin.json `recommends`). */
+    public const HARBOR_MIN = '2.1.0';
+
     public function initialize(): void
     {
+        $this->helper->register('lanpartyKit', LanPartyKitHelper::class);
+
         $this->container['gameRegistry'] = function ($c) {
             return new GameRegistry($c);
         };

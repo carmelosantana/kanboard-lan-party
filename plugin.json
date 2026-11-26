@@ -9,6 +9,7 @@
     "php_version": ">=8.4",
     "requires": [],
     "recommends": [
-        { "plugin": "Agents", "min_version": "0.5.0", "reason": "keeps agent users off the leaderboards" }
+        { "plugin": "Agents", "min_version": "0.5.0", "reason": "keeps agent users off the leaderboards" },
+        { "plugin": "Harbor", "min_version": "2.1.0", "reason": "draws the game library with the suite's design system" }
     ]
 }
