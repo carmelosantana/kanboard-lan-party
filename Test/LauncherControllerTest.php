@@ -108,7 +108,7 @@ class LauncherControllerTest extends Base
     public function testEmptyState(): void
     {
         $this->games([]);
-        $this->assertStringContainsString('No games installed', $this->render('index'));
+        $this->assertMatchesRegularExpression('/data-slot="empty".*?No games installed/s', $this->render('index'));
     }
 
     // Kills: a Continue playing row that ignores playedSlugs(), and a card without the player's best score.
@@ -119,7 +119,7 @@ class LauncherControllerTest extends Base
         (new ScoreModel($this->container))->submit($game, 2, 640, null, null, null);
         $html = $this->render('index');
         $this->assertStringContainsString('Continue playing', $html);
-        $this->assertStringContainsString('640', $html);
+        $this->assertMatchesRegularExpression('/<span data-slot="media-card-meta">Your best 640<\/span>/', $html);
     }
 
     // Kills: a hero that falls back to the first original when the most-played game is disabled or no longer
@@ -133,19 +133,19 @@ class LauncherControllerTest extends Base
                 $db->table(ScoreModel::TABLE)->insert(['game_slug' => $slug, 'user_id' => 2, 'score' => 1, 'created_at' => time()]);
             }
         }
-        $this->assertMatchesRegularExpression('/class="lp-hero".*?<h1[^>]*>Arcade</s', $this->render('index'));
+        $this->assertMatchesRegularExpression('/data-kind="hero".*?<h2[^>]*>Arcade</s', $this->render('index'));
         $this->container['gameRegistry']->setEnabled('arcade', false);
-        $this->assertMatchesRegularExpression('/class="lp-hero".*?<h1[^>]*>Doomish</s', $this->render('index'));
+        $this->assertMatchesRegularExpression('/data-kind="hero".*?<h2[^>]*>Doomish</s', $this->render('index'));
     }
 
     // Kills: a hero that ignores mostPlayedSlugsSince() and always shows the first original.
     public function testHeroIsMostPlayedThisWeek(): void
     {
         $this->games(array_reverse($this->container['lanpartyGames']));
-        $this->assertMatchesRegularExpression('/class="lp-hero".*?<h1[^>]*>Saltroad</s', $this->render('index'));
+        $this->assertMatchesRegularExpression('/data-kind="hero".*?<h2[^>]*>Saltroad</s', $this->render('index'));
         $game = $this->container['gameRegistry']->get('arcade');
         (new ScoreModel($this->container))->submit($game, 2, 5, null, null, null);
-        $this->assertMatchesRegularExpression('/class="lp-hero".*?<h1[^>]*>Arcade</s', $this->render('index'));
+        $this->assertMatchesRegularExpression('/data-kind="hero".*?<h2[^>]*>Arcade</s', $this->render('index'));
     }
 
     // Kills: a badge that prints "1–1P"/"2–2P" when min == max, or a hyphen instead of the en dash.
@@ -153,13 +153,13 @@ class LauncherControllerTest extends Base
     {
         $this->withEngine();
         $html = $this->render('index');
-        $this->assertStringContainsString('>1P<', $html);
-        $this->assertStringContainsString('>1–4P<', $html);
+        $this->assertStringContainsString('data-slot="pill" data-tone="neutral">1P<', $html);
+        $this->assertStringContainsString('data-slot="pill" data-tone="neutral">1–4P<', $html);
 
         $game = $this->container['gameRegistry']->get('arcade');
         $game['players'] = ['min' => 2, 'max' => 2];
         $card = $this->container['template']->render('LanParty:launcher/card', ['game' => $game, 'best' => null]);
-        $this->assertStringContainsString('>2P<', $card);
+        $this->assertStringContainsString('data-slot="pill" data-tone="neutral">2P<', $card);
     }
 
     // Kills: rendering a page (or a disabled game) for a slug the registry does not list.

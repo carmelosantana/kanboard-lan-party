@@ -1,8 +1,8 @@
-<section class="lp-row">
-    <h2 class="lp-row-title"><?= $this->text->e($label) ?></h2>
-    <div class="lp-row-strip">
+<section>
+    <h2><?= $this->text->e($label) ?></h2>
+    <ul data-slot="media-grid" data-layout="strip" aria-label="<?= $this->text->e($label) ?>">
         <?php foreach ($games as $game): ?>
             <?= $this->render('LanParty:launcher/card', ['game' => $game, 'best' => $bests[$game['slug']] ?? null]) ?>
         <?php endforeach ?>
-    </div>
+    </ul>
 </section>
