@@ -87,6 +87,11 @@ The registry checks each manifest and folder; a game that breaks a rule is skipp
 node --test LanParty/Test/js/*.test.mjs     # host bridge, SDK and game logic
 ```
 
+The page tests render in three modes: `core` (no Harbor), `harbor20` (Harbor's plugin reporting 2.0.0: kit
+components, fallback layout) and `harbor` (Harbor 2.1.0: the media module, no fallback). The Harbor modes need
+Harbor installed beside LanParty; without it they are skipped, unless `HARBOR_REQUIRED=1` is set, which makes a
+missing Harbor fail the run.
+
 ## Licences
 
 - Code: MIT (see `LICENSE`).

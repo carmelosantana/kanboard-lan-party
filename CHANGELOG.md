@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- The launcher and the game page use Harbor's media kit when Harbor 2.1.0 or later is installed, and follow your
+  theme (light, dark or auto, and Compact density); only the hero stays dark. The game library rows, cards and hero
+  follow Harbor's media markup contract, and the challenge, empty states and player badges are kit components.
+- Without Harbor (or with Harbor 2.0), a small colour-free fallback stylesheet lays out the rows and caps the art
+  so pages fit a phone; core's theme styles the rest, and callouts carry core's alert classes.
+- The play overlay is a kit stage with a floating bar and core buttons; `lanparty.css` keeps only its geometry.
+  Left and Right still move between the cards of a row.
+- `plugin.json` recommends Harbor 2.1.0. No gameplay, SDK or endpoint change.
+
 ## 0.3.0 — 2026-11-29
 
 - Game contract v1.1 adds launch-out games. A plugin can list a game in LAN Party and link Play to its
