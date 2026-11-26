@@ -276,13 +276,13 @@ class LauncherControllerTest extends Base
         $html = $this->render('game', ['slug' => 'arcade']);
         $this->assertStringContainsString('All time', $html);
         $this->assertStringContainsString('This week', $html);
-        $this->assertSame(2, substr_count($html, '<td class="lp-board-score">640</td>'));
+        $this->assertSame(2, substr_count($html, '<td data-col="score">640</td>'));
     }
 
     /** Play button data-lp-* attribute => decoded value, or null when absent. */
     private function playAttr(string $html, string $name): ?string
     {
-        return preg_match('/<button[^>]*class="lp-button lp-play"[^>]*\sdata-lp-'.$name.'="([^"]*)"/s', $html, $m)
+        return preg_match('/<button[^>]*class="btn btn-blue lp-play"[^>]*\sdata-lp-'.$name.'="([^"]*)"/s', $html, $m)
             ? html_entity_decode($m[1], ENT_QUOTES)
             : null;
     }
@@ -296,8 +296,7 @@ class LauncherControllerTest extends Base
             (new ScoreModel($this->container))->submit($game, 2, 640, $level, null, null, 1000 + $i * 10);
         }
         $html = $this->render('game', ['slug' => 'arcade', 'level' => 'l-1.x_', 'seed' => 's1', 'from' => '2']);
-        $this->assertStringContainsString('Beat Amy’s best: 640', $html);
-        $this->assertStringContainsString('l-1.x_', $html);
+        $this->assertMatchesRegularExpression('/data-slot="callout" data-tone="info"[^>]*>\s*<strong>Beat Amy’s best: 640<\/strong>\s*<span>Level l-1.x_ · Seed s1<\/span>/', $html);
         $this->assertCspSafe($html);
 
         $none = [
