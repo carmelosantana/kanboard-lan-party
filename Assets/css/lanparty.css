@@ -12,6 +12,8 @@
     padding: 0;
     border-radius: 0;
     background: var(--background, #000);
+    color: var(--foreground, #fff);
+    color-scheme: dark;
 }
 
 .lp-overlay-bar {

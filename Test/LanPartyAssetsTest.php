@@ -118,6 +118,9 @@ class LanPartyAssetsTest extends Base
     {
         $this->mode($mode);
         $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
+        // The harbor20 double runs Harbor 2.1's ModuleLoader, which knows `media`, so this never-warning check cannot
+        // fail in harbor20; there the merge equality in testKitModulesOnlyForLauncherPages (['float'], never 'media')
+        // and the kit-media.css count below are what keep Harbor 2.0 from being asked for `media`.
         $logger->expects($this->never())->method('warning');
         $this->container['logger'] = $logger;
         $this->route('LauncherController', 'game');
@@ -127,7 +130,8 @@ class LanPartyAssetsTest extends Base
         $this->assertSame($mode === 'harbor' ? 1 : 0, substr_count($css, 'plugins/Harbor/Assets/css/kit-media.css'));
     }
 
-    // Kills: the old launcher theme left in lanparty.css, or the overlay losing its full-viewport geometry.
+    // Kills: the old launcher theme left in lanparty.css, the overlay losing its full-viewport geometry, or a dark
+    // title on the black overlay without Harbor.
     public function testLanPartyCssHoldsOnlyTheOverlayGeometry(): void
     {
         $css = self::stripComments(file_get_contents(self::CSS));
@@ -139,7 +143,9 @@ class LanPartyAssetsTest extends Base
             }
         }
         $overlay = $this->rule($css, '.lp-overlay');
-        foreach (['position: fixed', 'inset: 0', 'padding: 0', 'border-radius: 0', 'background: var(--background, #000)'] as $decl) {
+        // Without Harbor no --foreground is set, so the bar's title needs its own light colour on the black overlay.
+        foreach (['position: fixed', 'inset: 0', 'padding: 0', 'border-radius: 0', 'background: var(--background, #000)',
+                  'color: var(--foreground, #fff)', 'color-scheme: dark'] as $decl) {
             $this->assertStringContainsString($decl, $overlay);
         }
     }
