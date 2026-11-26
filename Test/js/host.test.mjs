@@ -492,15 +492,30 @@ function node(tag, doc) {
     fire(t, ev = {}) { (this.listeners[t] || []).forEach((fn) => fn(ev)); },
     focus() { doc.activeElement = this; },
     closest(sel) { let p = this; while (p) { if (p.matches && p.matches(sel)) return p; p = p.parentNode; } return null; },
-    matches(sel) { return sel.startsWith('.') && (' ' + this.className + ' ').includes(' ' + sel.slice(1) + ' '); },
+    matches(sel) { return matchesSelector(this, sel); },
     querySelector(sel) { for (const c of this.children) { if (c.matches(sel)) return c; const d = c.querySelector(sel); if (d) return d; } return null; },
   };
   Object.defineProperty(n, 'innerHTML', { set() { throw new Error('innerHTML must not be assigned'); } });
   return n;
 }
+// Enough of CSS for the host's selectors: descendant lists of tag?(.class)*([attr="value"])*.
+function matchesSimple(n, sel) {
+  const m = sel.match(/^([a-z]*)((?:\.[\w-]+)*)((?:\[[\w-]+="[^"]*"\])*)$/);
+  if (!m) throw new Error('the fake DOM cannot parse ' + sel);
+  if (m[1] && n.tagName !== m[1].toUpperCase()) return false;
+  for (const c of m[2].split('.').filter(Boolean)) if (!(' ' + n.className + ' ').includes(' ' + c + ' ')) return false;
+  for (const [, k, v] of m[3].matchAll(/\[([\w-]+)="([^"]*)"\]/g)) if (n.getAttribute(k) !== v) return false;
+  return true;
+}
+function matchesSelector(n, sel) {
+  const parts = sel.trim().split(/\s+/);
+  if (!matchesSimple(n, parts.pop())) return false;
+  for (let p = n.parentNode; p && parts.length; p = p.parentNode) if (p.getAttribute && matchesSimple(p, parts[parts.length - 1])) parts.pop();
+  return parts.length === 0;
+}
 function playButton(doc, extra = {}) {
   const root = node('div', doc); root.className = 'lp-launcher';
-  const b = node('button', doc); b.className = 'lp-button lp-play';
+  const b = node('button', doc); b.className = 'btn btn-blue lp-play';
   Object.assign(b.dataset, {
     lpSlug: 'arcade', lpSrc: '/plugins/scored/Games/arcade/index.html', lpCsrf: 'tok123',
     lpEndpoints: JSON.stringify(ENDPOINTS), lpBase: '/plugins/scored/Games/arcade/', lpGame: JSON.stringify(GAME),
@@ -524,6 +539,26 @@ test('openGame builds the sandboxed iframe with the nonce in the fragment', () =
   assert.equal(win.listeners.message.length, 1);
   const bar = find(root, (n) => n.className === 'lp-overlay-title');
   assert.equal(bar.textContent, 'Arcade');
+});
+
+// Kills: an overlay that is not a kit stage, a bar that is not a float, buttons without core's btn class, or the old
+// lp-button classes left on the chrome.
+test('openGame wears the kit: a stage overlay, a float bar and btn buttons', () => {
+  const { doc, win } = fakeDom();
+  const { root, b } = playButton(doc);
+  H.openGame(b, doc, win);
+  const overlay = find(root, (n) => n.className === 'lp-overlay');
+  assert.equal(overlay.getAttribute('data-slot'), 'stage');
+  assert.equal(overlay.getAttribute('role'), 'dialog');
+  const bar = find(root, (n) => n.className === 'lp-overlay-bar');
+  assert.equal(bar.getAttribute('data-slot'), 'float');
+  assert.equal(find(root, (n) => n.textContent === 'Fullscreen').className, 'btn lp-overlay-fullscreen');
+  assert.equal(find(root, (n) => n.textContent === 'Exit').className, 'btn lp-overlay-exit');
+  const iframe = find(root, (n) => n.tagName === 'IFRAME');
+  assert.equal(iframe.className, 'lp-overlay-frame');
+  assert.deepEqual(Object.keys(iframe.attrs).sort(), ['allow', 'sandbox', 'src', 'title']);
+  assert.equal(iframe.getAttribute('sandbox'), 'allow-scripts');
+  assert.equal(iframe.getAttribute('allow'), 'fullscreen; gamepad');
 });
 
 // Kills: Esc closing the overlay, Exit not closing it, focus not returning to Play, or a leaked listener.
@@ -582,18 +617,51 @@ test('openGame resolves a relative share link on the page origin', async () => {
   assert.deepEqual(written, [replies[0].result.url]);
 });
 
-// Kills: arrow keys that ignore the row, wrap around, or move on other keys.
-test('rowNeighbour moves focus along a row with Left/Right only', () => {
+// A launcher row as the templates write it: ul[data-slot=media-grid][data-layout] > li[data-slot=media-card] >
+// a[data-slot=media-card-link], inside .lp-launcher.
+function mediaRow(doc, layout = 'strip', n = 3) {
+  const root = node('div', doc); root.className = 'lp-launcher';
+  const grid = node('ul', doc); grid.setAttribute('data-slot', 'media-grid'); grid.setAttribute('data-layout', layout);
+  root.appendChild(grid);
+  const links = Array.from({ length: n }, () => {
+    const li = node('li', doc); li.setAttribute('data-slot', 'media-card'); grid.appendChild(li);
+    const a = node('a', doc); a.setAttribute('data-slot', 'media-card-link'); li.appendChild(a);
+    return a;
+  });
+  return { root, grid, links };
+}
+
+// Kills: arrow keys that ignore the row, wrap around, move on other keys, or move in a grid (rowNeighbour
+// accepting data-layout="grid").
+test('rowNeighbour moves focus along a media strip with Left/Right only', () => {
   const { doc } = fakeDom();
-  const strip = node('div', doc); strip.className = 'lp-row-strip';
-  const cards = [0, 1, 2].map(() => { const c = node('a', doc); c.className = 'lp-card'; strip.appendChild(c); return c; });
+  const { links: cards } = mediaRow(doc);
   assert.equal(H.rowNeighbour(cards[1], 'ArrowRight'), cards[2]);
   assert.equal(H.rowNeighbour(cards[1], 'ArrowLeft'), cards[0]);
   assert.equal(H.rowNeighbour(cards[0], 'ArrowLeft'), null);
   assert.equal(H.rowNeighbour(cards[2], 'ArrowRight'), null);
   assert.equal(H.rowNeighbour(cards[1], 'ArrowDown'), null);
-  const loose = node('a', doc); loose.className = 'lp-card';
+  const loose = node('a', doc); loose.setAttribute('data-slot', 'media-card-link');
   assert.equal(H.rowNeighbour(loose, 'ArrowRight'), null);
+  const { links: grid } = mediaRow(doc, 'grid');
+  assert.equal(H.rowNeighbour(grid[1], 'ArrowRight'), null);
+  assert.equal(H.rowNeighbour(grid[1], 'ArrowLeft'), null);
+});
+
+// Kills: the keydown delegation keeping the old .lp-card selector, or reaching cards outside .lp-launcher.
+test('init moves focus between strip cards on Left/Right', () => {
+  const { doc, win } = fakeDom();
+  H.init(doc, win);
+  const keydown = (target, key) => { let prevented = 0; doc.listeners.keydown.forEach((fn) => fn({ target, key, preventDefault() { prevented++; } })); return prevented; };
+  const { links } = mediaRow(doc);
+  assert.equal(keydown(links[0], 'ArrowRight'), 1);
+  assert.equal(doc.activeElement, links[1]);
+  assert.equal(keydown(links[1], 'ArrowLeft'), 1);
+  assert.equal(doc.activeElement, links[0]);
+  const { root, links: outside } = mediaRow(doc);
+  root.className = 'elsewhere';
+  assert.equal(keydown(outside[0], 'ArrowRight'), 0);
+  assert.equal(doc.activeElement, links[0]);
 });
 
 // Kills: a focus trap that lets Tab / Shift+Tab leave the overlay at either end, or hijacks Tab mid-cycle.

@@ -28,6 +28,9 @@
   var MAX_IN_FLIGHT = 8;
   var LOCAL_OPS = ['ready', 'exit', 'file']; // never touch the network, so the in-flight cap leaves them alone
   var MAX_SHARE_TEXT = 280;
+  // The launcher rows: Harbor's media markup contract.
+  var CARD_LINK = 'a[data-slot="media-card-link"]';
+  var STRIP = '[data-slot="media-grid"][data-layout="strip"]';
   var LEVEL_RE = /^[A-Za-z0-9_.-]{0,32}$/;
   var SEED_RE = /^[A-Za-z0-9_.-]{0,64}$/;
 
@@ -317,12 +320,14 @@
     var nonce = Array.prototype.map.call(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
 
     var overlay = el(doc, 'div', 'lp-overlay');
+    overlay.setAttribute('data-slot', 'stage');
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', game.title);
     var bar = el(doc, 'div', 'lp-overlay-bar');
-    var fullscreen = el(doc, 'button', 'lp-button lp-overlay-fullscreen', 'Fullscreen');
-    var exit = el(doc, 'button', 'lp-button lp-overlay-exit', 'Exit');
+    bar.setAttribute('data-slot', 'float');
+    var fullscreen = el(doc, 'button', 'btn lp-overlay-fullscreen', 'Fullscreen');
+    var exit = el(doc, 'button', 'btn lp-overlay-exit', 'Exit');
     fullscreen.setAttribute('type', 'button');
     exit.setAttribute('type', 'button');
     bar.appendChild(el(doc, 'span', 'lp-overlay-title', game.title));
@@ -387,13 +392,22 @@
     iframe.focus();
   }
 
-  /** The card Left/Right moves to within its own row, or null (row edge, other key, card outside a row). */
-  function rowNeighbour(card, key) {
+  /**
+   * The card link Left/Right moves to within its own media strip (ul > li > a), or null: row edge, other key, a
+   * link outside a strip, or a grid layout (arrows there are the browser's).
+   */
+  function rowNeighbour(link, key) {
     var step = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
-    var strip = step && card.parentNode && card.parentNode.matches && card.parentNode.matches('.lp-row-strip') ? card.parentNode : null;
+    var item = step ? link.parentNode : null;
+    var strip = item && item.parentNode && item.parentNode.matches && item.parentNode.matches(STRIP) ? item.parentNode : null;
     if (!strip) return null;
-    var cards = Array.prototype.filter.call(strip.children, function (c) { return c.matches('.lp-card'); });
-    return cards[cards.indexOf(card) + step] || null;
+    var links = [];
+    Array.prototype.forEach.call(strip.children, function (li) {
+      var a = li.querySelector(CARD_LINK);
+      if (a) links.push(a);
+    });
+    var at = links.indexOf(link);
+    return at < 0 ? null : links[at + step] || null;
   }
 
   function init(doc, win) {
@@ -404,7 +418,7 @@
       openGame(button, doc, win);
     });
     doc.addEventListener('keydown', function (e) {
-      var card = e.target && e.target.closest ? e.target.closest('.lp-launcher .lp-card') : null;
+      var card = e.target && e.target.closest ? e.target.closest('.lp-launcher ' + CARD_LINK) : null;
       var next = card ? rowNeighbour(card, e.key) : null;
       if (!next) return;
       e.preventDefault();
