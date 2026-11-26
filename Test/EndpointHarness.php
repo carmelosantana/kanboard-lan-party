@@ -39,6 +39,7 @@ trait EndpointHarness
 
     private function request(array $server, array $get, array $post): void
     {
+        unset($this->container['request'], $this->container['response']); // Harbor's initialize() may have read them
         $this->container['request'] = new \Kanboard\Core\Http\Request($this->container, $server, $get, $post, [], []);
         $this->captured = [];
         $resp = $this->createMock(\Kanboard\Core\Http\Response::class);
