@@ -136,6 +136,9 @@ class GamePageTest extends Base
         $id = (new \Kanboard\Model\UserModel($this->container))->create(['username' => 'evil', 'name' => $hostile]);
         (new ScoreModel($this->container))->submit($this->container['gameRegistry']->get('arcade'), $id, 640, '3', null, null);
         $html = $this->render(['slug' => 'arcade', 'level' => '3', 'seed' => 'abc', 'from' => (string) $id]);
+        // First, so attribute order (tabindex before data-kind) cannot slip past it.
+        $this->assertSame(1, substr_count($html, 'data-kind="hero"'));
+        $this->assertSame(0, $this->heroesWithTabindex($html), 'a hero is not focusable');
 
         $this->assertStringNotContainsString('<img src=x', $html);
         $this->assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)[^>]*>/i', $html);
@@ -147,10 +150,18 @@ class GamePageTest extends Base
         $this->assertStringNotContainsString('&amp;lt;', $html);
 
         $this->assertMatchesRegularExpression('/<div data-slot="stage" data-kind="hero">\s*<img data-slot="media-hero-art" src="\/plugins\/scored\/Games\/arcade\/cover.svg" alt="">\s*<div data-slot="media-hero-body">/', $html);
-        $this->assertDoesNotMatchRegularExpression('/<[^>]*data-kind="hero"[^>]*tabindex/', $html);
         $this->assertMatchesRegularExpression('/data-slot="media-hero-body">.*?<h2>Arcade<\/h2>.*?<button type="button" class="btn btn-blue lp-play"/s', $html);
         $this->assertMatchesRegularExpression('/<p><small>Code licence: MIT · Content licence: CC-BY-4.0<\/small><\/p>/', $html);
         $this->assertMatchesRegularExpression('/<section>\s*<h3>Leaderboard<\/h3>\s*<form method="get"/', $html);
         $this->assertDoesNotMatchRegularExpression('/class="lp-(?!launcher|play)/', $html);
+    }
+
+    private function heroesWithTabindex(string $html): int
+    {
+        $doc = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8">'.$html);
+        libxml_clear_errors();
+        return (new DOMXPath($doc))->query('//*[@data-kind="hero"][@tabindex]')->length;
     }
 }
