@@ -32,6 +32,10 @@ trait LanPartyHarborFixture
         $this->listPlugins([]);
     }
 
+    /**
+     * Harbor 2.1's code reporting 2.0.0: kit() is true and harbor() false. Its ModuleLoader is still 2.1's and knows
+     * `media`, so it never logs an unknown-module warning; tests assert the requested modules instead.
+     */
     private function withHarbor20(): void
     {
         $this->requireHarbor(false);
