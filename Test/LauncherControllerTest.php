@@ -6,6 +6,7 @@ use KanboardTests\units\Base;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Http\Response;
 use Kanboard\Plugin\LanParty\Controller\LauncherController;
+use Kanboard\Plugin\LanParty\Model\RunModel;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Plugin;
 
@@ -45,6 +46,14 @@ class LauncherControllerTest extends Base
     private function withEngine(): void
     {
         $this->games(array_merge($this->container['lanpartyGames'], [self::ENGINE]));
+    }
+
+    private function withLaunchy(): void
+    {
+        require_once __DIR__.'/fixtures/games/Launchy/Controller/PlayController.php';
+        $this->games(array_merge($this->container['lanpartyGames'], [
+            ['plugin' => 'Launchy', 'path' => __DIR__.'/fixtures/games/Launchy/Games/launchy'],
+        ]));
     }
 
     /** No inline <script> (one without src) and no on*= handler attribute: Kanboard's CSP blocks both. */
@@ -153,6 +162,49 @@ class LauncherControllerTest extends Base
         $this->container['gameRegistry']->setEnabled('arcade', false);
         $this->expectException(PageNotFoundException::class);
         $this->render('game', ['slug' => 'arcade']);
+    }
+
+    public function testLaunchOutPlayLinksToTheGamePage(): void
+    {
+        $this->withLaunchy();
+        $html = $this->render('game', ['slug' => 'launchy']);
+        $this->assertStringContainsString('<a class="lp-button lp-play" href="/?controller=PlayController&amp;action=show&amp;plugin=Launchy">Play</a>', $html);
+        $this->assertStringContainsString('Opens its own page', $html);
+        $this->assertStringNotContainsString('data-lp-src', $html);
+        $this->assertStringNotContainsString('data-lp-run', $html);
+        $this->assertStringNotContainsString('lp-boards', $html);
+        // The host bridge intercepts lp-play clicks to open an iframe.
+        $this->assertStringNotContainsString('lanparty-host.js', $html);
+    }
+
+    public function testLaunchOutPageIgnoresChallengeParameters(): void
+    {
+        $this->withLaunchy();
+        $html = $this->render('game', ['slug' => 'launchy', 'level' => 'a', 'seed' => 'b', 'from' => '1']);
+        $this->assertStringNotContainsString('data-lp-level', $html);
+        $this->assertStringNotContainsString('data-lp-seed', $html);
+        $this->assertStringNotContainsString('lp-challenge', $html);
+        $this->assertSame(0, $this->container['db']->table(RunModel::TABLE)->count());
+    }
+
+    public function testLaunchOutCardShowsOwnPageBadge(): void
+    {
+        $this->withLaunchy();
+        $html = $this->render('index');
+        $this->assertSame(1, preg_match('~<a class="lp-card" href="[^"]*slug=launchy">.*?</a>~s', $html, $card));
+        $this->assertStringContainsString('<span class="lp-badge">Own page</span>', $card[0]);
+        $this->assertStringNotContainsString('Your best', $card[0]);
+        $this->assertSame(1, substr_count($html, 'Own page'));
+    }
+
+    public function testDisabledLaunchOutGameIsHiddenAndReturns404(): void
+    {
+        $this->withLaunchy();
+        $this->assertNotNull($this->container['gameRegistry']->get('launchy'));
+        $this->container['gameRegistry']->setEnabled('launchy', false);
+        $this->assertStringNotContainsString('Launchy', $this->render('index'));
+        $this->expectException(PageNotFoundException::class);
+        $this->render('game', ['slug' => 'launchy']);
     }
 
     // Kills: dropping or mis-building any of the four Play button attributes, or an inline script/handler.

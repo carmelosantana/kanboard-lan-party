@@ -4,7 +4,9 @@
     <span class="lp-card-info">
         <span class="lp-card-title"><?= $this->text->e($game['title']) ?></span>
         <span class="lp-badge"><?= $min === $max ? $min.'P' : $min.'–'.$max.'P' ?></span>
-        <?php if ($best !== null): ?>
+        <?php if (! empty($game['launch_out'])): ?>
+            <span class="lp-badge"><?= t('Own page') ?></span>
+        <?php elseif ($best !== null): ?>
             <span class="lp-card-best"><?= t('Your best') ?> <?= $best ?></span>
         <?php endif ?>
     </span>
