@@ -6,7 +6,7 @@ use Pimple\Container;
 
 /**
  * Reads every folder registered in $container['lanpartyGames'] ([['plugin' => ..., 'path' => ...]]),
- * validates it against the v1 game-module contract and answers which games players may launch.
+ * validates it against the game-module contract and answers which games players may launch.
  */
 class GameRegistry extends Base
 {
@@ -151,14 +151,33 @@ class GameRegistry extends Base
         }
         $errors = array_merge($errors, $this->folderErrors($path));
 
+        if ($errors === [] && isset($manifest['launch'])) {
+            $launch = $manifest['launch'];
+            if ($launch['plugin'] !== $plugin) {
+                $errors[] = 'launch.plugin: must be the registering plugin';
+            } else {
+                $class = 'Kanboard\\Plugin\\'.$plugin.'\\Controller\\'.$launch['controller'];
+                $action = $launch['action'];
+                if (! class_exists($class) || ! method_exists($class, $action)
+                    || ! (new \ReflectionMethod($class, $action))->isPublic()) {
+                    $errors[] = 'launch: no such controller action';
+                }
+            }
+        }
+
         // Computed keys win over anything the manifest tries to set.
-        return array_merge($manifest, [
+        unset($manifest['launch_out']);
+        $computed = [
             'slug' => $folder,
             'plugin' => $plugin,
             'base_url' => 'plugins/'.$plugin.'/Games/'.$folder.'/',
             'path' => $path,
             'errors' => $errors,
-        ]);
+        ];
+        if ($errors === [] && isset($manifest['launch'])) {
+            $computed['launch_out'] = true;
+        }
+        return array_merge($manifest, $computed);
     }
 
     /**

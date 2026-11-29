@@ -1,5 +1,6 @@
 <?php
 require_once 'tests/units/Base.php';
+require_once __DIR__.'/fixtures/games/Launchy/Controller/PlayController.php';
 
 use KanboardTests\units\Base;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
@@ -58,14 +59,31 @@ class GameRegistryTest extends Base
     /** Copies the good saltroad game into a fresh <tmp>/<plugin>/Games/<folder> and returns its entry. */
     private function tmpGame(string $folder = 'saltroad', string $plugin = 'Tmp'): array
     {
+        $entry = $this->tmpFolder($folder, $plugin);
+        copy(self::FIXTURES.'/good/Games/saltroad/game.json', $entry['path'].'/game.json');
+        copy(self::FIXTURES.'/good/Games/saltroad/index.html', $entry['path'].'/index.html');
+        return $entry;
+    }
+
+    private function tmpFolder(string $folder, string $plugin): array
+    {
         $root = sys_get_temp_dir().'/lanparty-test-'.bin2hex(random_bytes(6));
         $this->tmpDirs[] = $root;
         $this->pluginsRoot = $root;
         $path = $root.'/'.$plugin.'/Games/'.$folder;
         mkdir($path, 0777, true);
-        copy(self::FIXTURES.'/good/Games/saltroad/game.json', $path.'/game.json');
-        copy(self::FIXTURES.'/good/Games/saltroad/index.html', $path.'/index.html');
         return ['plugin' => $plugin, 'path' => $path];
+    }
+
+    private function tmpLaunchGame(string $field, string $value): array
+    {
+        $entry = $this->tmpFolder('launchy', 'Launchy');
+        $source = self::FIXTURES.'/Launchy/Games/launchy';
+        $manifest = json_decode(file_get_contents($source.'/game.json'), true);
+        $manifest['launch'][$field] = $value;
+        file_put_contents($entry['path'].'/game.json', json_encode($manifest));
+        copy($source.'/cover.svg', $entry['path'].'/cover.svg');
+        return $entry;
     }
 
     private function removeTree(string $dir): void
@@ -104,6 +122,78 @@ class GameRegistryTest extends Base
         $this->assertSame('good', $game['plugin']);
         $this->assertSame('plugins/good/Games/saltroad/', $game['base_url']);
         $this->assertSame($entry['path'], $game['path']);
+    }
+
+    public function testLaunchOutFlagIsSetOnlyForLaunchGames(): void
+    {
+        // Kills: omitting launch_out or adding it unconditionally.
+        $games = $this->registry([
+            $this->fixture('Launchy', 'launchy'),
+            $this->fixture('good', 'saltroad'),
+            $this->fixture('good', 'pinball'),
+            $this->fixture('scored', 'arcade'),
+            $this->fixture('engines', 'doomish'),
+        ])->all();
+
+        $this->assertSame(['launchy', 'saltroad', 'pinball', 'arcade', 'doomish'], array_keys($games));
+        $this->assertSame(true, $games['launchy']['launch_out'] ?? null);
+        unset($games['launchy']);
+        foreach ($games as $game) {
+            $this->assertArrayNotHasKey('launch_out', $game);
+        }
+
+        $duplicateFixture = $this->registry([$this->fixture('dupe', 'saltroad')])->get('saltroad');
+        $this->assertArrayNotHasKey('launch_out', $duplicateFixture);
+    }
+
+    public function testEntryGameCannotSetLaunchOutFlagInManifest(): void
+    {
+        // Kills: accepting a manifest-supplied value for the computed launch_out key.
+        $entry = $this->tmpGame();
+        $path = $entry['path'].'/game.json';
+        $manifest = json_decode(file_get_contents($path), true);
+        $manifest['launch_out'] = true;
+        file_put_contents($path, json_encode($manifest));
+
+        $this->assertArrayNotHasKey('launch_out', $this->registry([$entry])->get('saltroad'));
+    }
+
+    public function testLaunchToAnotherPluginIsRejectedAndLogged(): void
+    {
+        // Kills: removing the comparison to the registering plugin.
+        $logger = new GameRegistryRecordingLogger();
+        $this->container['logger'] = $logger;
+        $entry = $this->tmpLaunchGame('plugin', 'LanParty');
+        $this->assertRejected($entry, 'launch.plugin: must be the registering plugin');
+        $this->assertContains([
+            \Psr\Log\LogLevel::WARNING,
+            'LanParty: skipping '.$entry['path'].': launch.plugin: must be the registering plugin',
+        ], $logger->records);
+    }
+
+    public static function invalidLaunchRoutes(): array
+    {
+        return [
+            // Kills: reflecting an unknown controller without a guard.
+            'missing controller' => ['controller', 'NopeController'],
+            // Kills: skipping class_exists, since method_exists also accepts interfaces.
+            'interface controller' => ['controller', 'InterfaceController'],
+            // Kills: using method_exists alone and accepting a private method.
+            'private action' => ['action', 'hidden'],
+            // Kills: reflecting a missing method without checking that it exists.
+            'missing action' => ['action', 'missing'],
+        ];
+    }
+
+    /** @dataProvider invalidLaunchRoutes */
+    #[DataProvider('invalidLaunchRoutes')]
+    public function testInvalidLaunchRouteIsRejected(string $field, string $value): void
+    {
+        $entry = $this->tmpLaunchGame($field, $value);
+        $registry = $this->registry([$entry]);
+
+        $this->assertSame([], $registry->all());
+        $this->assertSame(['launch: no such controller action'], $this->adminEntry($registry, $entry['path'])['errors']);
     }
 
     public function testGamesKeepRegistrationOrder(): void
@@ -420,11 +510,15 @@ class GameRegistryTest extends Base
         // The service resolves against PLUGINS_DIR: the fixture (outside it) is scanned and refused, the
         // shipped games (pop and any other Games/ folder) list.
         $shipped = array_map('basename', glob(dirname(__DIR__).'/Games/*', GLOB_ONLYDIR) ?: []);
-        $listed = array_keys($this->container['gameRegistry']->all());
+        $games = $this->container['gameRegistry']->all();
+        $listed = array_keys($games);
         sort($shipped);
         sort($listed);
         $this->assertContains('pop', $listed);
         $this->assertCount(1 + count($shipped), $this->container['gameRegistry']->allForAdmin());
         $this->assertSame($shipped, $listed);
+        foreach ($games as $game) {
+            $this->assertArrayNotHasKey('launch_out', $game);
+        }
     }
 }
