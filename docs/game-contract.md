@@ -1,11 +1,10 @@
-# LAN Party game contract (v1)
+# LAN Party game contract (v1.1)
 
-This is the contract between LAN Party and a game. It describes the plugin as built (0.1.0) and is frozen for
-v1: a game that follows it keeps working across 0.x releases. The sample game in `Games/pop` follows every rule
-here and is the easiest place to start.
+Contract v1.1 adds launch-out games in LAN Party 0.3.0. Games that follow v1 keep working unchanged.
+The sample game in `Games/pop` is the easiest place to start for an iframe game.
 
-A game is a folder of static files. LAN Party lists it on the launcher, opens it in a sandboxed iframe, and
-gives it one way to talk to the page: the `LanParty` object from `lanparty-sdk.js`.
+Every game has a folder of static files that LAN Party uses to list it on the launcher. Iframe games
+also run from that folder in a sandboxed iframe and use the `LanParty` object from `lanparty-sdk.js`.
 
 ## Folder
 
@@ -61,7 +60,8 @@ the start (browsers read it as `/`), and so are `:`, `%`, `?` and `#`. Keep file
 | `version` | Required string. Shown to the game by `ready()`. |
 | `kind` | `original` or `engine`. |
 | `licence`, `content_licence` | Required SPDX ids for the code and the art/content; the game page shows both. |
-| `entry` | Required relative path of the page to open. |
+| `entry` | Required for iframe games. A relative path of the page to open. |
+| `launch` | Required for [launch-out games](#launch-out-games). Specifies the owning plugin's controller action. |
 | `art.cover` | Required relative path. `art.hero` is optional. Art carries no text: the launcher draws the title over the card and the title and tagline over the hero, so a baked-in wordmark shows twice. |
 | `players.min`, `players.max` | Integers with 1 ≤ min ≤ max ≤ 16. |
 | `modes` | Non-empty list drawn from `solo`, `async`, `realtime`. |
@@ -83,12 +83,59 @@ $this->container['lanpartyGames'] = array_merge(
 );
 ```
 
-LAN Party's own folder must be named exactly `LanParty`: every game loads the SDK from
-`../../../LanParty/Assets/js/lanparty-sdk.js`.
+LAN Party's own folder must be named exactly `LanParty` so iframe games can load the SDK using the
+relative path shown below.
 
-## Where the game runs
+## Launch-out games
 
-The game page opens in `<iframe sandbox="allow-scripts">`. Its origin is opaque, which means:
+A launch-out game lists its cover and details in LAN Party. The card opens the LAN Party game page, where
+**Play** links to the game's own Kanboard page in the same tab and displays "Opens its own page" below it.
+Use the same folder, art and registration rules as for an iframe game. The folder can contain just
+`game.json` and the art. Keep the controller in your plugin's `Controller/` directory.
+
+- Exactly one of `entry` and `launch` must be present. A key is present whenever it exists, even if its
+  value is `null`. For example, `"entry": null` beside `launch` counts as both keys being present.
+- `launch` must be an object with exactly three keys, each with a string value. The `plugin` value
+  matches `^[A-Za-z0-9_]+$`, `controller` matches `^[A-Z][A-Za-z0-9]*Controller$`, and `action` matches
+  `^[a-z][A-Za-z0-9]*$`. LAN Party builds the URL from these fields with Kanboard's URL helper.
+- `launch.plugin` must equal the registering plugin. The registry checks that
+  `Kanboard\Plugin\<plugin>\Controller\<controller>` exists and has a public method named by `action`.
+  It skips and logs games that fail these checks.
+- Omit `scoring`. Omit `files` or set it to `[]`. The `players` and `modes` fields are still required.
+
+For example, the registration snippet above can register `MyGames/Games/snake/game.json` with this manifest.
+
+```json
+{
+  "slug": "snake",
+  "title": "Snake",
+  "version": "0.1.0",
+  "kind": "original",
+  "licence": "MIT",
+  "content_licence": "CC-BY-4.0",
+  "launch": { "plugin": "MyGames", "controller": "SnakeController", "action": "show" },
+  "art": { "cover": "cover.svg" },
+  "players": { "min": 1, "max": 1 },
+  "modes": ["solo"]
+}
+```
+
+LAN Party provides no SDK, saves, scores or challenges for launch-out games. The game's page handles its
+own session, CSRF protection and permissions. It should link back to the launcher at the `LanParty` plugin's
+`LauncherController::index` action.
+
+Add this field to your plugin's `plugin.json` so users can discover the optional integration. Older
+versions of LAN Party skip and log launch-out manifests.
+
+```json
+"recommends": [
+  { "plugin": "LanParty", "min_version": "0.3.0", "reason": "lists launch-out games in the launcher" }
+]
+```
+
+## Where the iframe game runs
+
+The iframe game opens in `<iframe sandbox="allow-scripts">`. Its origin is opaque, which means:
 
 - It has no cookies, no Kanboard session and no CSRF token, and it cannot read the launcher page.
 - `localStorage`, `sessionStorage` and IndexedDB are unavailable; use `save()` / `load()`.
@@ -113,7 +160,7 @@ working under that header and any stricter policy.
 Load it with a classic script tag as the **first** `<script>` of the entry page, before any of your own code:
 
 ```html
-<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.2.0"></script>
+<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.3.0"></script>
 ```
 
 The SDK checks that it runs in the launcher's sandboxed iframe and, when it does not, stops the page before any
@@ -211,7 +258,7 @@ instead and the call rejects `unavailable`. Check that every asset you load ship
 <p id="greeting">Loading…</p>
 <button type="button" id="click">Click</button>
 <button type="button" id="done">Submit and exit</button>
-<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.2.0"></script>
+<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.3.0"></script>
 <script src="hello.js?v=0.1.0"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@ Multiplayer rooms arrive in a later release.
 ## Install
 
 Unzip the release into `plugins/LanParty` of your Kanboard install. The folder must be named
-exactly `LanParty`: every game loads the SDK from `../../../LanParty/Assets/js/lanparty-sdk.js`.
+exactly `LanParty`. Iframe games load the SDK from `../../../LanParty/Assets/js/lanparty-sdk.js`.
 
 - Kanboard >= 1.2.47
 - PHP >= 8.4
@@ -15,7 +15,7 @@ exactly `LanParty`: every game loads the SDK from `../../../LanParty/Assets/js/l
 
 ## Web server
 
-Games run in a sandboxed iframe, but a game file opened directly (a new tab, a pasted URL) is an ordinary page
+Iframe games run in a sandboxed iframe, but a game file opened directly (a new tab, a pasted URL) is an ordinary page
 on your Kanboard site. The SDK refuses to start there, and the web server should send it sandboxed too:
 
 - **Apache:** nothing to do. `Games/.htaccess` sets `Content-Security-Policy: sandbox allow-scripts` when
@@ -50,7 +50,7 @@ Four original games ship in `Games/`:
 
 ![The LAN Party launcher](docs/screenshots/launcher.png)
 
-Every game keeps a best-per-player leaderboard (all time and this week), saves progress per player, and can
+Each bundled game keeps a best-per-player leaderboard (all time and this week), saves progress per player, and can
 share a challenge link that reopens the same level and seed.
 
 Scores are client-reported, and that is an accepted limitation: the game in the browser computes them, so a
@@ -63,10 +63,13 @@ game's board.
 
 ### Adding a game
 
-A game is a folder of static files (`game.json`, an entry page, cover art) that runs in a sandboxed iframe and
+An iframe game is a folder of static files (`game.json`, an entry page, cover art) that runs in a sandboxed iframe and
 talks to the launcher only through `lanparty-sdk.js`. The rules are in
 [docs/game-contract.md](https://github.com/carmelosantana/kanboard-lan-party/blob/main/docs/game-contract.md);
 `Games/pop` is the smallest complete example.
+
+Plugins can also register launch-out games. The launcher lists the game and its details, and Play opens
+the game's own Kanboard page. See [Launch-out games](docs/game-contract.md#launch-out-games).
 
 - **Ship it in your own plugin (recommended).** Put the folder at `<YourPlugin>/Games/<slug>/` and append it to
   `$this->container['lanpartyGames']` in your plugin's `initialize()` (the contract shows the snippet). Your

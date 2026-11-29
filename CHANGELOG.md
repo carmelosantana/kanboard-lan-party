@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 - Unreleased
+
+- Game contract v1.1 adds launch-out games. A plugin can list a game in LAN Party and link Play to its
+  own Kanboard page. Existing v1 iframe games keep working unchanged.
+
 ## 0.2.0 — 2026-11-25
 - Security: a score is accepted only with a single-use run token issued by the game page, bound to the player
   and game; each accepted score returns the next token. Scores stay client-reported.
