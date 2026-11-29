@@ -25,11 +25,11 @@ trait JsonErrors
         $this->error($e->code, $e->getMessage());
     }
 
-    /** The enabled game for this slug, or throws `missing` (unknown and disabled games look the same). */
+    /** The enabled iframe game for this slug, or throws `missing`. */
     private function game(mixed $slug): array
     {
         $game = is_string($slug) ? $this->gameRegistry->get($slug) : null;
-        if ($game === null) {
+        if ($game === null || ! empty($game['launch_out'])) {
             throw new ScoreRejected('missing', 'No such game.');
         }
         return $game;

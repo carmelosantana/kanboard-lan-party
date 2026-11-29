@@ -67,6 +67,30 @@ class SaveControllerTest extends Base
         $this->assertSame(0, $this->container['db']->table('lanparty_saves')->count());
     }
 
+    private function withLaunchy(): void
+    {
+        require_once __DIR__.'/fixtures/games/Launchy/Controller/PlayController.php';
+        $this->container['lanpartyGames'] = array_merge($this->container['lanpartyGames'], [
+            ['plugin' => 'Launchy', 'path' => __DIR__.'/fixtures/games/Launchy/Games/launchy'],
+        ]);
+        $this->assertNotNull($this->container['gameRegistry']->get('launchy'));
+    }
+
+    public function testSaveToLaunchOutGameIs404(): void
+    {
+        $this->withLaunchy();
+        $this->save(['slug' => 'launchy', 'data' => '{}']);
+        $this->assertError('missing', 404);
+        $this->assertSame(0, $this->container['db']->table('lanparty_saves')->count());
+    }
+
+    public function testLoadFromLaunchOutGameIs404(): void
+    {
+        $this->withLaunchy();
+        $this->load('launchy');
+        $this->assertError('missing', 404);
+    }
+
     // Kills: passing a missing or non-JSON data field through as anything but 400.
     public function testBadDataIsBadRequest(): void
     {

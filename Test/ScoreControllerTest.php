@@ -92,6 +92,19 @@ class ScoreControllerTest extends Base
         $this->assertSame(0, $this->rows());
     }
 
+    public function testSubmitToLaunchOutGameIs404(): void
+    {
+        require_once __DIR__.'/fixtures/games/Launchy/Controller/PlayController.php';
+        $this->container['lanpartyGames'] = array_merge($this->container['lanpartyGames'], [
+            ['plugin' => 'Launchy', 'path' => __DIR__.'/fixtures/games/Launchy/Games/launchy'],
+        ]);
+        $this->assertNotNull($this->container['gameRegistry']->get('launchy'));
+
+        $this->submit(['slug' => 'launchy', 'score' => '1', 'run' => null]);
+        $this->assertError('missing', 404);
+        $this->assertSame(0, $this->rows());
+    }
+
     // Kills: a status map that sends rate_limited as anything but 429.
     public function testSecondQuickSubmitIsRateLimited(): void
     {

@@ -47,6 +47,18 @@ class LauncherController extends BaseController
         if ($game === null) {
             throw new PageNotFoundException();
         }
+        if (! empty($game['launch_out'])) {
+            $launch = $game['launch'];
+            $this->render('LanParty:launcher/game', [
+                'title' => $game['title'],
+                'game' => $game,
+                'launch' => $this->helper->url->href($launch['controller'], $launch['action'], ['plugin' => $launch['plugin']]),
+                'board' => [],
+                'challenge' => null,
+                'run' => null,
+            ], loadHost: false);
+            return;
+        }
         $scores = new ScoreModel($this->container);
         $slug = $game['slug'];
         $endpoint = fn (string $controller, string $action, array $params = []) =>
@@ -78,10 +90,12 @@ class LauncherController extends BaseController
     }
 
     // The stylesheet and host bridge are attached here, not in Plugin::initialize(), so only launcher pages load them.
-    private function render(string $template, array $params): void
+    private function render(string $template, array $params, bool $loadHost = true): void
     {
         $this->hook->on('template:layout:css', ['template' => 'plugins/LanParty/Assets/css/lanparty.css']);
-        $this->hook->on('template:layout:js', ['template' => 'plugins/LanParty/Assets/js/lanparty-host.js']);
+        if ($loadHost) {
+            $this->hook->on('template:layout:js', ['template' => 'plugins/LanParty/Assets/js/lanparty-host.js']);
+        }
         $this->response->html($this->helper->layout->app($template, $params));
     }
 

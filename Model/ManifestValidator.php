@@ -2,12 +2,15 @@
 namespace Kanboard\Plugin\LanParty\Model;
 
 /**
- * Checks a decoded game.json against the frozen v1 manifest contract.
+ * Checks a decoded game.json against the v1.1 manifest contract.
  * Returns one "<field>: <problem>" string per broken rule; an empty list means valid.
  */
 class ManifestValidator
 {
     public const SLUG_PATTERN = '/^[a-z][a-z0-9-]{1,31}$/';
+    private const LAUNCH_PLUGIN_PATTERN = '^[A-Za-z0-9_]+$';
+    private const LAUNCH_CONTROLLER_PATTERN = '^[A-Z][A-Za-z0-9]*Controller$';
+    private const LAUNCH_ACTION_PATTERN = '^[a-z][A-Za-z0-9]*$';
     private const KINDS = ['original', 'engine'];
     private const MODES = ['solo', 'async', 'realtime'];
     private const ORDERS = ['high', 'low'];
@@ -36,7 +39,14 @@ class ManifestValidator
             $errors[] = 'kind: must be original or engine';
         }
 
-        if ($this->requireString($errors, $manifest, 'entry') && ! self::isSafeRelativePath($manifest['entry'])) {
+        $hasLaunch = array_key_exists('launch', $manifest);
+        if ($hasLaunch) {
+            if (array_key_exists('entry', $manifest)) {
+                $errors[] = 'launch: not allowed with entry';
+            }
+            $this->validateLaunch($errors, $manifest['launch']);
+        } elseif ($this->requireString($errors, $manifest, 'entry', required: 'required unless launch is set')
+            && ! self::isSafeRelativePath($manifest['entry'])) {
             $errors[] = 'entry: must be a relative path inside the game folder';
         }
 
@@ -45,10 +55,18 @@ class ManifestValidator
         $this->validateModes($errors, $manifest['modes'] ?? null);
 
         if (array_key_exists('scoring', $manifest)) {
-            $this->validateScoring($errors, $manifest['scoring']);
+            if ($hasLaunch) {
+                $errors[] = 'scoring: not allowed with launch';
+            } else {
+                $this->validateScoring($errors, $manifest['scoring']);
+            }
         }
         if (array_key_exists('files', $manifest)) {
-            $this->validateFiles($errors, $manifest['files']);
+            if (! $hasLaunch) {
+                $this->validateFiles($errors, $manifest['files']);
+            } elseif ($manifest['files'] !== []) {
+                $errors[] = 'files: must be empty with launch';
+            }
         }
 
         return $errors;
@@ -67,11 +85,17 @@ class ManifestValidator
         return ! in_array('..', explode('/', $path), true);
     }
 
-    private function requireString(array &$errors, array $data, string $field, ?int $max = null, string $prefix = ''): bool
-    {
+    private function requireString(
+        array &$errors,
+        array $data,
+        string $field,
+        ?int $max = null,
+        string $prefix = '',
+        string $required = 'required',
+    ): bool {
         $value = $data[$field] ?? null;
         if (! is_string($value) || trim($value) === '') {
-            $errors[] = $prefix.$field.': required';
+            $errors[] = $prefix.$field.': '.$required;
             return false;
         }
         if ($max !== null && mb_strlen($value) > $max) {
@@ -79,6 +103,25 @@ class ManifestValidator
             return false;
         }
         return true;
+    }
+
+    private function validateLaunch(array &$errors, mixed $launch): void
+    {
+        $patterns = [
+            'plugin' => self::LAUNCH_PLUGIN_PATTERN,
+            'controller' => self::LAUNCH_CONTROLLER_PATTERN,
+            'action' => self::LAUNCH_ACTION_PATTERN,
+        ];
+        if (! is_array($launch) || count($launch) !== count($patterns) || array_diff_key($patterns, $launch) !== []) {
+            $errors[] = 'launch: must be an object with plugin, controller and action';
+            return;
+        }
+
+        foreach ($patterns as $field => $pattern) {
+            if (! is_string($launch[$field]) || ! preg_match('/'.$pattern.'/D', $launch[$field])) {
+                $errors[] = 'launch.'.$field.': must match '.$pattern;
+            }
+        }
     }
 
     private function validateArt(array &$errors, mixed $art): void
