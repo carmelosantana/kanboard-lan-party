@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 - Unreleased
+## 0.3.0 — 2026-11-29
 
 - Game contract v1.1 adds launch-out games. A plugin can list a game in LAN Party and link Play to its
   own Kanboard page. Existing v1 iframe games keep working unchanged.
