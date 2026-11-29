@@ -179,11 +179,12 @@ class LauncherControllerTest extends Base
     {
         $this->withLaunchy();
         $html = $this->render('game', ['slug' => 'launchy']);
-        $this->assertStringContainsString('<a class="lp-button lp-play" href="/?controller=PlayController&amp;action=show&amp;plugin=Launchy">Play</a>', $html);
+        $this->assertStringContainsString('<a class="btn btn-blue lp-play" href="/?controller=PlayController&amp;action=show&amp;plugin=Launchy">Play</a>', $html);
         $this->assertStringContainsString('Opens its own page', $html);
         $this->assertStringNotContainsString('data-lp-src', $html);
         $this->assertStringNotContainsString('data-lp-run', $html);
-        $this->assertStringNotContainsString('lp-boards', $html);
+        $this->assertStringNotContainsString('data-col="rank"', $html);
+        $this->assertStringNotContainsString('No scores yet', $html);
         // The host bridge intercepts lp-play clicks to open an iframe.
         $this->assertStringNotContainsString('lanparty-host.js', $html);
     }
@@ -194,7 +195,7 @@ class LauncherControllerTest extends Base
         $html = $this->render('game', ['slug' => 'launchy', 'level' => 'a', 'seed' => 'b', 'from' => '1']);
         $this->assertStringNotContainsString('data-lp-level', $html);
         $this->assertStringNotContainsString('data-lp-seed', $html);
-        $this->assertStringNotContainsString('lp-challenge', $html);
+        $this->assertStringNotContainsString('Beat ', $html);
         $this->assertSame(0, $this->container['db']->table(RunModel::TABLE)->count());
     }
 
@@ -202,8 +203,8 @@ class LauncherControllerTest extends Base
     {
         $this->withLaunchy();
         $html = $this->render('index');
-        $this->assertSame(1, preg_match('~<a class="lp-card" href="[^"]*slug=launchy">.*?</a>~s', $html, $card));
-        $this->assertStringContainsString('<span class="lp-badge">Own page</span>', $card[0]);
+        $this->assertSame(1, preg_match('~<li data-slot="media-card"[^>]*>\s*<a data-slot="media-card-link" href="[^"]*slug=launchy">.*?</li>~s', $html, $card));
+        $this->assertMatchesRegularExpression('~<span data-slot="pill"[^>]*>Own page</span>~', $card[0]);
         $this->assertStringNotContainsString('Your best', $card[0]);
         $this->assertSame(1, substr_count($html, 'Own page'));
     }
