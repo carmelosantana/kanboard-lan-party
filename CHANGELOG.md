@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — Unreleased
 - The launcher and the game page use Harbor's media kit when Harbor 2.1.0 or later is installed, and follow your
   theme (light, dark or auto, and Compact density); only the hero stays dark. The game library rows, cards and hero
   follow Harbor's media markup contract, and the challenge, empty states and player badges are kit components.
@@ -9,7 +9,7 @@
 - The play overlay is a kit stage with a floating bar and core buttons; `lanparty.css` keeps only its geometry.
   Left and Right still move between the cards of a row.
 - `plugin.json` recommends Harbor 2.1.0. No gameplay or endpoint change, and the SDK is unchanged: the bundled
-  games load it as `lanparty-sdk.js?v=0.3.0`, a cache-bust only. Third-party games need no change.
+  games load it as `lanparty-sdk.js?v=0.4.0`, a cache-bust only. Third-party games need no change.
 
 ## 0.3.0 — 2026-11-29
 
