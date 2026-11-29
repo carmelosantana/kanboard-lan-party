@@ -54,6 +54,91 @@ class ManifestValidatorTest extends Base
         $this->assertSame([], (new ManifestValidator())->validate($m));
     }
 
+    private static function validLaunchManifest(): array
+    {
+        $m = self::validManifest();
+        unset($m['entry'], $m['scoring'], $m['files']);
+        $m['launch'] = ['plugin' => 'Launchy', 'controller' => 'PlayController', 'action' => 'show'];
+        return $m;
+    }
+
+    public function testLaunchManifestHasNoErrors(): void
+    {
+        $this->assertSame([], (new ManifestValidator())->validate(self::validLaunchManifest()));
+    }
+
+    public function testLaunchManifestAllowsEmptyFiles(): void
+    {
+        $m = self::validLaunchManifest();
+        $m['files'] = [];
+        $this->assertSame([], (new ManifestValidator())->validate($m));
+    }
+
+    public static function brokenLaunchRules(): array
+    {
+        $valid = self::validManifest();
+        $launch = self::validLaunchManifest()['launch'];
+        $shapeError = 'launch: must be an object with plugin, controller and action';
+
+        return [
+            'entry present' => [['entry' => $valid['entry']], 'launch: not allowed with entry'],
+            'entry null' => [['entry' => null], 'launch: not allowed with entry'],
+            'launch list' => [['launch' => array_values($launch)], $shapeError],
+            'launch string' => [['launch' => 'Launchy'], $shapeError],
+            'launch null' => [['launch' => null], $shapeError],
+            'missing key' => [['launch' => ['plugin' => 'Launchy', 'controller' => 'PlayController']], $shapeError],
+            'fourth key' => [['launch' => $launch + ['extra' => true]], $shapeError],
+            'scoring present' => [['scoring' => $valid['scoring']], 'scoring: not allowed with launch'],
+            'scoring null' => [['scoring' => null], 'scoring: not allowed with launch'],
+            'files non-empty' => [
+                ['files' => [['id' => 'doom-wad', 'label' => 'DOOM.WAD', 'accept' => ['.wad'], 'required' => true]]],
+                'files: must be empty with launch',
+            ],
+            'files null' => [['files' => null], 'files: must be empty with launch'],
+        ];
+    }
+
+    /** @dataProvider brokenLaunchRules */
+    #[DataProvider('brokenLaunchRules')]
+    public function testBrokenLaunchRule(array $changes, string $error): void
+    {
+        $m = array_replace(self::validLaunchManifest(), $changes);
+        $this->assertSame([$error], (new ManifestValidator())->validate($m));
+    }
+
+    public static function badLaunchPatterns(): array
+    {
+        $pluginError = 'launch.plugin: must match ^[A-Za-z0-9_]+$';
+        $controllerError = 'launch.controller: must match ^[A-Z][A-Za-z0-9]*Controller$';
+        $actionError = 'launch.action: must match ^[a-z][A-Za-z0-9]*$';
+
+        return [
+            'plugin path' => ['plugin', 'Launchy/../X', $pluginError],
+            'plugin prefix' => ['plugin', '/Launchy', $pluginError],
+            'plugin suffix' => ['plugin', 'Launchy/', $pluginError],
+            'plugin non-string' => ['plugin', 123, $pluginError],
+            'controller lowercase' => ['controller', 'playController', $controllerError],
+            'controller incomplete' => ['controller', 'Play', $controllerError],
+            'controller namespace' => ['controller', 'Play\Controller', $controllerError],
+            'controller prefix' => ['controller', '/PlayController', $controllerError],
+            'controller suffix' => ['controller', 'PlayControllerX', $controllerError],
+            'action uppercase' => ['action', 'Show', $actionError],
+            'action call' => ['action', 'show()', $actionError],
+            'action empty' => ['action', '', $actionError],
+            'action prefix' => ['action', '/show', $actionError],
+            'action trailing newline' => ['action', "show\n", $actionError],
+        ];
+    }
+
+    /** @dataProvider badLaunchPatterns */
+    #[DataProvider('badLaunchPatterns')]
+    public function testBadLaunchPattern(string $field, mixed $value, string $error): void
+    {
+        $m = self::validLaunchManifest();
+        $m['launch'][$field] = $value;
+        $this->assertSame([$error], (new ManifestValidator())->validate($m));
+    }
+
     public static function brokenRules(): array
     {
         $set = fn (string $path, $value) => function (array $m) use ($path, $value) {
@@ -106,7 +191,7 @@ class ManifestValidatorTest extends Base
             // Kills: dropping the content_licence check.
             'content_licence missing' => ['content_licence', $unset('content_licence')],
             // Kills: dropping the entry required check.
-            'entry missing' => ['entry', $unset('entry')],
+            'entry missing' => ['entry', $unset('entry'), 'entry: required unless launch is set'],
             // Kills: dropping the `..` segment check.
             'entry dotdot' => ['entry', $set('entry', 'a/../../index.html')],
             // Kills: dropping the leading-slash check.
@@ -194,10 +279,14 @@ class ManifestValidatorTest extends Base
 
     /** @dataProvider brokenRules */
     #[DataProvider('brokenRules')]
-    public function testEachBrokenRuleIsReportedAgainstItsField(string $field, callable $mutate): void
+    public function testEachBrokenRuleIsReportedAgainstItsField(string $field, callable $mutate, ?string $expected = null): void
     {
         $errors = (new ManifestValidator())->validate($mutate(self::validManifest()));
 
+        if ($expected !== null) {
+            $this->assertSame([$expected], $errors);
+            return;
+        }
         $this->assertNotEmpty($errors, 'expected an error for '.$field);
         $matching = array_filter($errors, fn (string $e) => str_starts_with($e, $field.': '));
         $this->assertNotEmpty($matching, 'no "'.$field.': …" error in '.json_encode($errors));
