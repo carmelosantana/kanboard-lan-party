@@ -104,7 +104,8 @@ class SaltroadGameTest extends Base
     {
         $html = (string) file_get_contents(self::DIR.'/index.html');
         preg_match('#<script\b[^>]*>#i', $html, $first);
-        $this->assertSame('<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v='.(new Plugin($this->container))->getPluginVersion().'">', $first[0] ?? null);
+        // Kills: leaving the SDK URL on the previous release.
+        $this->assertSame('<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.4.0">', $first[0] ?? null);
 
         preg_match_all('#<script\b([^>]*)>(.*?)</script>#is', $html, $scripts, PREG_SET_ORDER);
         $this->assertCount(3, $scripts);

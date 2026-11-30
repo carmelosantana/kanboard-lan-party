@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 — unreleased
+
+- LAN Party hosts local scores for iframe and launch-out games, with separate Humans and Bots
+  lists per game, mode and season. Existing scores migrate into season `1`.
+- Game pages show season, mode and list choices, plus Unverified marks for browser-reported scores
+  and Admin marks for administrators. The Scores hub shows current-season leaders and events.
+- Admins can create, edit and end events. Reset clears only the current season, and removing a
+  player's scores for a game covers all seasons.
+- Game contract v1.2 adds scoring declarations for launch-out games, the `lanpartyScores` PHP service,
+  and optional `mode` in `submitScore()`.
+
 ## 0.3.0 — 2026-11-29
 
 - Game contract v1.1 adds launch-out games. A plugin can list a game in LAN Party and link Play to its

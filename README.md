@@ -11,7 +11,7 @@ exactly `LanParty`. Iframe games load the SDK from `../../../LanParty/Assets/js/
 
 - Kanboard >= 1.2.47
 - PHP >= 8.4
-- Recommended: the Agents plugin (>= 0.5.0) keeps agent users off the leaderboards.
+- Recommended: the Agents plugin (>= 0.5.0) identifies agent accounts for the Bots list.
 
 ## Web server
 
@@ -50,16 +50,25 @@ Four original games ship in `Games/`:
 
 ![The LAN Party launcher](docs/screenshots/launcher.png)
 
-Each bundled game keeps a best-per-player leaderboard (all time and this week), saves progress per player, and can
-share a challenge link that reopens the same level and seed.
+Each bundled game saves progress per player and can share a challenge link that reopens the same
+level and seed.
 
-Scores are client-reported, and that is an accepted limitation: the game in the browser computes them, so a
-player who loads a game page can send any score from 0 to the game's `scoring.max`, earned or not. The server
-accepts a score only with a single-use run token from the game page (one unused token per player and game, and,
-when the game's manifest sets `scoring.min_seconds`, not sooner than that after the run began). That stops
-replaying a score and scripted posting without loading the page; it does not check that a score was earned.
-Admins moderate the boards under **Settings → LAN Party**: remove one player's scores for a game, or reset a
-game's board.
+### Scores
+
+Open **Scores** in the launcher to see the top five players per game in the current season's default
+mode, plus open and recently ended events. A game page shows each player's best for the selected
+season, mode and list, with **All time** and **This week** views. New rulesets start a new season, and
+past seasons stay available on the game page.
+
+**Humans** and **Bots** have separate lists. Bots includes agent accounts and runs that server games
+identify as API or MCP play. Scores from administrators carry an **Admin** mark. Browser games report
+their own scores, so those rows carry an **Unverified** mark and rank alongside server scores on the
+same list. A player who loads an iframe game can still submit any score up to the game's limit. A
+single-use run token prevents replays, and an optional minimum duration limits early submissions.
+
+Under **Settings → LAN Party**, admins can remove one player's scores for a game across all seasons
+or reset just the current season. The **Events** section lets admins create, edit and end local
+time windows with their own standings. Events rank runs within the window and leave seasons intact.
 
 ### Adding a game
 
@@ -68,8 +77,9 @@ talks to the launcher only through `lanparty-sdk.js`. The rules are in
 [docs/game-contract.md](https://github.com/carmelosantana/kanboard-lan-party/blob/main/docs/game-contract.md);
 `Games/pop` is the smallest complete example.
 
-Plugins can also register launch-out games. The launcher lists the game and its details, and Play opens
-the game's own Kanboard page. See [Launch-out games](docs/game-contract.md#launch-out-games).
+Plugins can also register launch-out games. Play opens the game's own Kanboard page, and the plugin
+can post server scores to LAN Party. See [Launch-out games](docs/game-contract.md#launch-out-games)
+and [Server-side scores](docs/game-contract.md#server-side-scores).
 
 - **Ship it in your own plugin (recommended).** Put the folder at `<YourPlugin>/Games/<slug>/` and append it to
   `$this->container['lanpartyGames']` in your plugin's `initialize()` (the contract shows the snippet). Your

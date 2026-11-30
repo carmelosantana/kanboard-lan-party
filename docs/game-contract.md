@@ -1,6 +1,7 @@
-# LAN Party game contract (v1.1)
+# LAN Party game contract (v1.2)
 
-Contract v1.1 adds launch-out games in LAN Party 0.3.0. Games that follow v1 keep working unchanged.
+Contract v1.2 adds score modes, seasons and a PHP score service in LAN Party 0.4.0.
+Launch-out games can now declare scoring. Existing v1 iframe games and v1.1 launch-out games keep working.
 The sample game in `Games/pop` is the easiest place to start for an iframe game.
 
 Every game has a folder of static files that LAN Party uses to list it on the launcher. Iframe games
@@ -66,6 +67,9 @@ the start (browsers read it as `/`), and so are `:`, `%`, `?` and `#`. Keep file
 | `players.min`, `players.max` | Integers with 1 ≤ min ≤ max ≤ 16. |
 | `modes` | Non-empty list drawn from `solo`, `async`, `realtime`. |
 | `scoring` | Optional; a game without it has no leaderboard and `submitScore()` rejects `unavailable`. `order` is `high` or `low`; `unit` is a label of at most 12 characters; `max` is an integer ≥ 1; `min_seconds` (optional, 0 to 86400) is the shortest plausible run, and a score sent sooner after the run began is rejected `bad_request`. |
+| `scoring.ruleset` | Optional string of at most 32 characters, default `"1"`. This identifies the current season. Change it when a rules change makes new scores incomparable with old ones. Past seasons stay available on the game page. |
+| `scoring.modes` | Optional non-empty list of `{"id", "label"}` objects, one per score board mode. IDs are unique and match `^[a-z][a-z0-9-]{0,31}$`. Labels are at most 24 characters. The first mode is the default. Omitting the list gives one unnamed mode with ID `""`. |
+| `scoring.shared` | Optional boolean, default `false`. Declares support for future shared boards. In 0.4.0 all scores stay on this install. |
 | `files` | Optional list of admin-supplied file slots `{ "id", "label", "accept": [".wad"], "required": true }` (`id` follows the slug pattern). Originals use `[]`. |
 
 The registry adds `plugin` (the owning plugin) and `base_url` (`plugins/<Plugin>/Games/<slug>/`); anything the
@@ -101,7 +105,8 @@ Use the same folder, art and registration rules as for an iframe game. The folde
 - `launch.plugin` must equal the registering plugin. The registry checks that
   `Kanboard\Plugin\<plugin>\Controller\<controller>` exists and has a public method named by `action`.
   It skips and logs games that fail these checks.
-- Omit `scoring`. Omit `files` or set it to `[]`. The `players` and `modes` fields are still required.
+- Use `scoring` to display hosted scores and omit `scoring.min_seconds` for launch-out games. Omit `files`
+  or set it to `[]`. The `players` and `modes` fields are still required.
 
 For example, the registration snippet above can register `MyGames/Games/snake/game.json` with this manifest.
 
@@ -116,22 +121,73 @@ For example, the registration snippet above can register `MyGames/Games/snake/ga
   "launch": { "plugin": "MyGames", "controller": "SnakeController", "action": "show" },
   "art": { "cover": "cover.svg" },
   "players": { "min": 1, "max": 1 },
-  "modes": ["solo"]
+  "modes": ["solo"],
+  "scoring": {
+    "order": "high",
+    "unit": "points",
+    "max": 100000,
+    "ruleset": "1",
+    "modes": [{ "id": "classic", "label": "Classic" }]
+  }
 }
 ```
 
-LAN Party provides no SDK, saves, scores or challenges for launch-out games. The game's page handles its
-own session, CSRF protection and permissions. It should link back to the launcher at the `LanParty` plugin's
-`LauncherController::index` action.
+The game's page handles its own session, CSRF protection, permissions, saves and challenges. Submit
+scores from PHP through the [score service](#server-side-scores). Link back to the launcher at the
+`LanParty` plugin's `LauncherController::index` action.
 
-Add this field to your plugin's `plugin.json` so users can discover the optional integration. Older
-versions of LAN Party skip and log launch-out manifests.
+Add this field to your plugin's `plugin.json` so users can discover the optional integration.
 
 ```json
 "recommends": [
-  { "plugin": "LanParty", "min_version": "0.3.0", "reason": "lists launch-out games in the launcher" }
+  { "plugin": "LanParty", "min_version": "0.4.0", "reason": "hosts scores for the game" }
 ]
 ```
+
+Launch-out games that only use the launcher listing can recommend LAN Party `0.3.0`.
+
+## Server-side scores
+
+Write scores from the game's PHP code through `$container['lanpartyScores']`. When LAN Party is optional,
+guard the call with `isset()`. Call `record()` after the game's own transaction commits because the
+service opens a transaction for the score write.
+
+```php
+if (isset($this->container['lanpartyScores'])) {
+    $standing = $this->container['lanpartyScores']->record('snake', $userId, $score, [
+        'mode' => 'classic',
+        'season' => $ruleset,
+        'run_ref' => 'snake-'.$runId,
+        'finished_at' => $finishedAt,
+        'bots' => $viaJsonRpc || $viaMcp,
+    ]);
+}
+```
+
+This example assumes a registered game with a declared scoring mode `classic` and a manifest
+`scoring.ruleset` matching the current value of `$ruleset`. Pass the ruleset the run was played under
+as `season`. Launch-out games must supply it because their ruleset lives in their own code. Other callers
+can omit it to use the manifest ruleset. Supply the mode ID when `scoring.modes` is declared.
+
+- Use a stable `run_ref` of at most 64 characters, unique per game. Retrying the same reference keeps
+  the original score and returns its current standing. Missing or blank launch-out seasons and run
+  references raise `ScoreRejected` with `season required` and `run_ref required`, respectively.
+- `record()` stores `trust = server` and returns `{rank, best, list, season}`. `finished_at` is a Unix
+  timestamp and defaults to the current time. Optional `level` and `meta` use the same limits as the SDK.
+  Set `eligible` to `false` to store an ending such as death or forfeit without ranking it. It defaults to `true`.
+- The server game identifies JSON-RPC and MCP callers and passes `bots => true`. LAN Party also routes
+  detected agent accounts to Bots. Passing `false` leaves that agent check in effect. Boards use the
+  stored `list` column, with `humans` on Humans and `bots` on Bots.
+
+Use `top(game, mode, season, list, limit)`, `best(game, userId, mode, season)`,
+`seasons(game)` and `eventTop(event, game, mode, list)` to read scores.
+
+### Street Deal integration
+
+Street Deal 1.1.0 keeps its own scores for installs without LAN Party. With the score service available,
+it mirrors scores after commit and backfills historical scores automatically in batches on Street Deal
+page loads. Stable run references make the backfill safe to repeat. Street Deal only stores scores from
+finished runs, so every mirrored score is eligible.
 
 ## Where the iframe game runs
 
@@ -160,7 +216,7 @@ working under that header and any stricter policy.
 Load it with a classic script tag as the **first** `<script>` of the entry page, before any of your own code:
 
 ```html
-<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.3.0"></script>
+<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.4.0"></script>
 ```
 
 The SDK checks that it runs in the launcher's sandboxed iframe and, when it does not, stops the page before any
@@ -178,8 +234,8 @@ It defines a global `LanParty`. Every call returns a Promise. Call `ready()` fir
 | `ready()` | `{ player: {id, name, avatar_url}, game: {slug, title, version}, challenge: {level, seed} \| null }` | `challenge` is set when the game was opened from a challenge link. |
 | `asset(path)` | `ArrayBuffer` of a file in the game folder | Decode text with `new TextDecoder().decode(buf)`. See "Asset fetches" below. |
 | `file(id)` | `ArrayBuffer` of an admin file slot | Phase 1 serves no slots: always rejects `missing` (`bad_request` if `id` is not a string). |
-| `submitScore({score, level?, seed?, meta?})` | `{ accepted: true, rank, best }` | `score` an integer from 0 to `scoring.max`; `level` at most 32 and `seed` at most 64 characters of `[A-Za-z0-9_.-]`; `meta` any JSON of at most 1 KB. One score per player per game every 5 seconds. Scores are client-reported and moderated: the host sends each one with a single-use run token from the game page (the game never sees it), and admins can remove scores. `rank` is the player's place on the all-time board (0 for agent users, who are kept off the boards), `best` their best score. |
-| `leaderboard({period?, limit?})` | `[{rank, user_id, name, score, level, date}]` | `period` `all` (default) or `week` (last 7 days); `limit` an integer ≥ 1, default 10, capped at 100. One row per player (their best; a tie goes to whoever got there first). `name` is the display name, or the username when a user has none. `date` is a Unix timestamp. Agent users are left out when the Agents plugin is installed. |
+| `submitScore({score, mode?, level?, seed?, meta?})` | `{ accepted: true, rank, best }` | `score` is an integer from 0 to `scoring.max`. `mode` is a declared scoring mode ID and defaults to the first mode, or `""` for an unnamed mode. `level` is at most 32 and `seed` at most 64 characters of `[A-Za-z0-9_.-]`. `meta` is any JSON of at most 1 KB. One score per player per game every 5 seconds. `best` is the player's best in that mode and current season. `rank` is their all-time position on the Humans board for that mode and season, or 0 for a run stored on Bots. |
+| `leaderboard({period?, limit?})` | `[{rank, user_id, name, score, level, date}]` | Reads the Humans board for the default mode of the current season using the stored `list` column. `period` is `all` (default) or `week` (last 7 days). `limit` is an integer ≥ 1, default 10, capped at 100. One row per player (their best, with ties going to whoever got there first). `name` is the display name, or the username when a user has none. `date` is a Unix timestamp. |
 | `save(obj)` | `{ saved: true }` | Stores one JSON value per player per game, at most 64 KB as JSON; a new save replaces the old one. |
 | `load()` | the saved value, or `null` | |
 | `share({level?, seed?, text})` | `{ url }` | Copies `text` and a challenge link to the player's clipboard. `text` is flattened to one line and cut to 280 characters. A link carries a challenge only when it has both `level` and `seed` (invalid ones are dropped): the game opens on that level and seed. The "Beat <name>'s best" banner shows only when the sharer has a score on that level, so share after submitting. |
@@ -189,7 +245,7 @@ Every rejection is `{ code, message }`, with `code` one of:
 
 | Code | Meaning |
 |---|---|
-| `bad_request` | The arguments are wrong: an unsafe path, a score out of range, malformed level/seed/meta, data that is not JSON. |
+| `bad_request` | The arguments are wrong: an unsafe path, a score out of range, an invalid mode, malformed level/seed/meta, data that is not JSON. |
 | `forbidden` | The request was refused, for example an expired session (the request was redirected to the login page), or a score without a valid run token (reload the game page). |
 | `missing` | The game, asset or file slot does not exist. |
 | `rate_limited` | A score less than 5 seconds after the last one, or more than 8 network calls in flight. |
@@ -207,7 +263,11 @@ player who loads the game page can send any score from 0 to `scoring.max`. This 
 host sends each score with a single-use run token issued when the game page loads (one unused token per player
 and game; each accepted score returns the next), so a score cannot be replayed or posted by a script that never
 loads the page, and `scoring.min_seconds` sets a floor on how soon after the run began a score is accepted.
-Neither checks the score itself. Admins moderate the boards under **Settings → LAN Party**.
+The game page marks client-reported rows **Unverified**. They rank alongside server scores on the
+same local board. Admins moderate the boards under **Settings → LAN Party**.
+
+The launcher card's personal best and the sharer's best in a `?from=` challenge read the default mode
+of the current season. The challenge also filters the sharer's best to the linked level.
 
 ### Asset fetches
 
@@ -258,7 +318,7 @@ instead and the call rejects `unavailable`. Check that every asset you load ship
 <p id="greeting">Loading…</p>
 <button type="button" id="click">Click</button>
 <button type="button" id="done">Submit and exit</button>
-<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.3.0"></script>
+<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.4.0"></script>
 <script src="hello.js?v=0.1.0"></script>
 </body>
 </html>
