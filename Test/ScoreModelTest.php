@@ -28,7 +28,10 @@ class ScoreModelTest extends Base
     {
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php'; // the schema for the suite's database
-        \Kanboard\Plugin\LanParty\Schema\version_1($this->container['db']->getConnection());
+        $pdo = $this->container['db']->getConnection();
+        \Kanboard\Plugin\LanParty\Schema\version_1($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_2($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_3($pdo);
         // Hermetic: if Agents is autoloadable but unmigrated, the filter logs and degrades to no agents.
         $this->container['logger'] = $this->createMock(\Psr\Log\LoggerInterface::class);
         $users = new UserModel($this->container);

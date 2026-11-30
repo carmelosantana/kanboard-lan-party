@@ -22,6 +22,7 @@ class RunTokenTest extends Base
         $pdo = $this->container['db']->getConnection();
         \Kanboard\Plugin\LanParty\Schema\version_1($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_2($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_3($pdo);
         $this->container['logger'] = $this->createMock(\Psr\Log\LoggerInterface::class);
         $users = new UserModel($this->container);
         $users->create(['username' => 'amy', 'role' => Role::APP_USER]); // 2
