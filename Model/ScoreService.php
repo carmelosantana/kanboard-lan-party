@@ -20,6 +20,7 @@ class ScoreService extends Base
     /**
      * Record one server run. A repeated run_ref returns the first run's result regardless of
      * the retry's user or score. Rank and best reflect the current standings on that run's board.
+     * Server scores may be negative (a run that ends in debt); only the bridge refuses scores below 0.
      */
     public function record(string $game, int $userId, int $score, array $opts): array
     {
@@ -51,7 +52,7 @@ class ScoreService extends Base
             throw new ScoreRejected('bad_request', 'Invalid season.');
         }
 
-        if ($score < 0 || (isset($scoring['max']) && $score > $scoring['max'])) {
+        if (isset($scoring['max']) && $score > $scoring['max']) {
             throw new ScoreRejected('bad_request', 'Score is out of range.');
         }
         $mode = $opts['mode'] ?? '';

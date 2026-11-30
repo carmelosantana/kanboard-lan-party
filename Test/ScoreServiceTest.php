@@ -254,7 +254,6 @@ class ScoreServiceTest extends Base
             ['arcade', 10, ['run_ref' => ''], 'run_ref required'],
             ['deal', 10, ['run_ref' => 'deal', 'mode' => 'hard'], 'season required'],
             ['unknown', 10, ['run_ref' => 'unknown'], null],
-            ['unbounded', -1, ['run_ref' => 'negative'], null],
             ['arcade', 101, ['run_ref' => 'above-max'], null],
             ['deal', 10, ['run_ref' => 'mode', 'season' => 'v3', 'mode' => 'other'], null],
         ] as [$game, $score, $opts, $message]) {
@@ -270,6 +269,32 @@ class ScoreServiceTest extends Base
         }
 
         $this->assertSame(0, $this->container['db']->table('lanparty_scores')->count());
+    }
+
+    // D1, D9. Server writes may be negative (Street Deal runs that finish in debt); the bridge still refuses them.
+    // Kills: keeping the `< 0` refusal on record(), or ranking negatives above zero on a high board.
+    public function testServerWritesAcceptNegativeScoresAndRankThemBelowZero(): void
+    {
+        $users = new UserModel($this->container);
+        $users->create(['username' => 'cid', 'role' => Role::APP_USER]);
+        $scores = new ScoreService($this->container, $this->agents);
+
+        $this->assertSame(
+            ['rank' => 1, 'best' => -20, 'list' => 'humans', 'season' => 'v2'],
+            $scores->record('arcade', 2, -20, ['run_ref' => 'debt-deep'])
+        );
+        $this->assertSame(
+            ['rank' => 1, 'best' => -5, 'list' => 'humans', 'season' => 'v2'],
+            $scores->record('arcade', 1, -5, ['run_ref' => 'debt-small'])
+        );
+        $cid = (int) $this->container['db']->table('users')->eq('username', 'cid')->findOneColumn('id');
+        $scores->record('arcade', $cid, 0, ['run_ref' => 'broke-even']);
+
+        $this->assertSame(-20, (int) $this->row('debt-deep')['score']);
+        $this->assertSame([0, -5, -20], array_map(
+            static fn (array $row): int => (int) $row['score'],
+            $scores->top('arcade', '', 'v2', 'humans', 10)
+        ));
     }
 
     // D1, D4. Kills: ranking across board keys, counting multiple rows per player or counting ineligible rows.

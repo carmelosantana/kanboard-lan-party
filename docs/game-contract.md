@@ -174,6 +174,7 @@ can omit it to use the manifest ruleset. Supply the mode ID when `scoring.modes`
   references raise `ScoreRejected` with `season required` and `run_ref required`, respectively.
 - `record()` stores `trust = server` and returns `{rank, best, list, season}`. `finished_at` is a Unix
   timestamp and defaults to the current time. Optional `level` and `meta` use the same limits as the SDK.
+  The score may be negative, for a run that ends in debt. Only the iframe bridge refuses scores below 0.
   Set `eligible` to `false` to store an ending such as death or forfeit without ranking it. It defaults to `true`.
 - The server game identifies JSON-RPC and MCP callers and passes `bots => true`. LAN Party also routes
   detected agent accounts to Bots. Passing `false` leaves that agent check in effect. Boards use the
