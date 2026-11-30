@@ -122,6 +122,21 @@ test('the LanParty API maps each call to its op and args', () => {
   ]);
 });
 
+// D3. Kills: dropping mode, forwarding non-strings, or allowing a 33-character mode.
+test('submitScore forwards mode only for strings of at most 32 characters', () => {
+  const { c, sent } = client();
+  for (const mode of ['hard', 'a'.repeat(32), 'a'.repeat(33), 42, null]) {
+    c.api.submitScore({ score: 640, mode });
+  }
+  assert.deepEqual(sent.map((m) => m.args), [
+    { score: 640, mode: 'hard' },
+    { score: 640, mode: 'a'.repeat(32) },
+    { score: 640 },
+    { score: 640 },
+    { score: 640 },
+  ]);
+});
+
 // Kills: an API call that throws synchronously instead of returning a rejected Promise.
 test('a non-object argument rejects bad_request without posting', async () => {
   const { c, sent } = client();

@@ -5,7 +5,7 @@ use Kanboard\Controller\BaseController;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Model\ScoreRejected;
 
-// POST lanparty/score (form: slug, score, level, seed, meta JSON, run, csrf_token) and GET lanparty/scores/:slug.
+// POST lanparty/score (form: slug, score, mode, level, seed, meta JSON, run, csrf_token) and GET lanparty/scores/:slug.
 class ScoreController extends BaseController
 {
     use JsonErrors;
@@ -26,7 +26,8 @@ class ScoreController extends BaseController
                 $score,
                 $this->optionalString('level'),
                 $this->optionalString('seed'),
-                $this->meta()
+                $this->meta(),
+                mode: $this->request->getRawValue('mode')
             );
         } catch (ScoreRejected $e) {
             return $this->rejected($e);

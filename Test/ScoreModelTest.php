@@ -5,6 +5,7 @@ use KanboardTests\units\Base;
 use Kanboard\Core\Security\Role;
 use Kanboard\Model\UserModel;
 use Kanboard\Plugin\LanParty\Model\AgentFilter;
+use Kanboard\Plugin\LanParty\Model\RunModel;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Model\ScoreRejected;
 
@@ -83,6 +84,34 @@ class ScoreModelTest extends Base
         $this->assertSame('seed42', $row['seed']);
         $this->assertSame('{"combo":3}', $row['meta']);
         $this->assertSame(self::NOW, (int) $row['created_at']);
+    }
+
+    // D2, D3, D4. Kills: writing server trust, keeping migration defaults, or omitting the player snapshot.
+    public function testBridgeStoresClientScoreWithPlayerSnapshot(): void
+    {
+        $game = $this->game();
+        $game['scoring']['ruleset'] = 'v2';
+        $runs = new RunModel($this->container);
+        $model = $this->model(LanPartyStubAgentTable::class);
+        $this->container['db']->table('users')->eq('id', 3)->update(['role' => Role::APP_ADMIN]);
+
+        $run = $runs->issue(3, 'pop', self::NOW);
+        $model->submitRun($game, 3, $run, 80, null, null, null, self::NOW);
+        $row = $this->container['db']->table('lanparty_scores')->eq('user_id', 3)->findOne();
+        $this->assertSame('client', $row['trust']);
+        $this->assertSame('v2', $row['season']);
+        $this->assertSame('bots', $row['list']);
+        $this->assertSame(1, (int) $row['is_admin']);
+        $this->assertSame('Bot', $row['name_snapshot']);
+        $this->assertSame(1, (int) $row['eligible']);
+        $this->assertNull($row['run_ref']);
+
+        $run = $runs->issue(4, 'pop', self::NOW);
+        $model->submitRun($game, 4, $run, 90, null, null, null, self::NOW);
+        $row = $this->container['db']->table('lanparty_scores')->eq('user_id', 4)->findOne();
+        $this->assertSame('humans', $row['list']);
+        $this->assertSame(0, (int) $row['is_admin']);
+        $this->assertSame('cal', $row['name_snapshot']);
     }
 
     // Kills: zero treated as invalid (the boundary is 0 <= score).

@@ -10,7 +10,7 @@
  *                                             challenge: {level, seed} | null}   (call it first)
  *   asset(path)                           -> ArrayBuffer of a file inside the game folder
  *   file(id)                              -> ArrayBuffer of an admin file slot (phase 1: rejects missing)
- *   submitScore({score, level?, seed?, meta?}) -> {accepted, rank, best}
+ *   submitScore({score, mode?, level?, seed?, meta?}) -> {accepted, rank, best}
  *   leaderboard({period?: 'all'|'week', limit?}) -> [{rank, user_id, name, score, level, date}]
  *   save(obj) / load()                    -> {saved: true} / the saved object or null
  *   share({level?, seed?, text})          -> {url}  (the launcher copies text + challenge link)
@@ -85,7 +85,12 @@
       ready: function () { return call('ready', {}); },
       asset: function (path) { return call('asset', { path: path }); },
       file: function (id) { return call('file', { id: id }); },
-      submitScore: function (o) { return withObject('submitScore', ['score', 'level', 'seed', 'meta'], o, false); },
+      submitScore: function (o) {
+        if (!isObject(o)) return Promise.reject(fail('bad_request', 'submitScore expects an object'));
+        var args = pick(o, ['score', 'level', 'seed', 'meta']);
+        if (typeof o.mode === 'string' && o.mode.length <= 32) args.mode = o.mode;
+        return call('submitScore', args);
+      },
       leaderboard: function (o) { return withObject('leaderboard', ['period', 'limit'], o, true); },
       save: function (obj) { return call('save', { data: obj }); },
       load: function () { return call('load', {}); },

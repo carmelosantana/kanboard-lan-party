@@ -5,6 +5,7 @@ require_once __DIR__.'/EndpointHarness.php';
 use KanboardTests\units\Base;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Plugin\LanParty\Controller\ScoreController;
+use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\RunModel;
 
 // Each test names the ScoreController mutation it kills.
@@ -55,6 +56,43 @@ class ScoreControllerTest extends Base
         $this->assertSame('l-2', $row['level']);
         $this->assertNull($row['seed'], 'an empty seed is stored as null');
         $this->assertSame('{"combo":3}', $row['meta']);
+    }
+
+    private function useScoringModes(): void
+    {
+        $registry = $this->createMock(GameRegistry::class);
+        $registry->method('get')->with('arcade')->willReturn([
+            'slug' => 'arcade',
+            'scoring' => [
+                'max' => 1000,
+                'modes' => [['id' => 'easy', 'label' => 'Easy'], ['id' => 'hard', 'label' => 'Hard']],
+            ],
+        ]);
+        $this->container['gameRegistry'] = $registry;
+    }
+
+    // D3. Kills: dropping the form's mode or storing the default despite an explicit choice.
+    public function testSubmitStoresTheRequestedMode(): void
+    {
+        $this->useScoringModes();
+        $out = $this->submit(['slug' => 'arcade', 'score' => '640', 'mode' => 'hard']);
+        $this->assertSame(200, $out['status']);
+        $this->assertSame('hard', $this->container['db']->table('lanparty_scores')->findOneColumn('mode'));
+    }
+
+    // D3. Kills: accepting an unknown mode, consuming its run token, or failing to default an omitted mode.
+    public function testUnknownModeIsBadRequestAndCanBeRetriedWithDefaultMode(): void
+    {
+        $this->useScoringModes();
+        $run = (new RunModel($this->container))->issue(2, 'arcade');
+        $post = ['slug' => 'arcade', 'score' => '640', 'run' => $run];
+        $this->submit($post + ['mode' => 'unknown']);
+        $this->assertError('bad_request', 400);
+        $this->assertSame(0, $this->rows());
+
+        $out = $this->submit($post);
+        $this->assertSame(200, $out['status']);
+        $this->assertSame('easy', $this->container['db']->table('lanparty_scores')->findOneColumn('mode'));
     }
 
     // Kills: skipping checkReusableCSRFParam on submit.

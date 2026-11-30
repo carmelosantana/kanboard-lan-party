@@ -176,12 +176,14 @@
         throw fail('missing', 'No file in slot ' + a.id); // phase 1: no admin file slots are served
       },
       submitScore: function (a) {
-        if (typeof a.score !== 'number' || !isFinite(a.score) || !optionalString(a.level) || !optionalString(a.seed)) {
+        if (typeof a.score !== 'number' || !isFinite(a.score) || !optionalString(a.level) || !optionalString(a.seed)
+            || (a.mode !== undefined && (typeof a.mode !== 'string' || a.mode.length > 32))) {
           throw fail('bad_request');
         }
         return post(o.endpoints.score, {
           slug: o.game.slug,
           score: a.score,
+          mode: a.mode,
           level: a.level,
           seed: a.seed,
           meta: a.meta === undefined ? undefined : JSON.stringify(a.meta),

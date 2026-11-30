@@ -16,16 +16,21 @@ class ScoreModel extends Base
     public const SEED_RE = '/^[A-Za-z0-9_.-]{0,64}$/D';
 
     private AgentFilter $agentFilter;
+    private ScoreService $scores;
 
     public function __construct($container, ?AgentFilter $agentFilter = null)
     {
         parent::__construct($container);
         $this->agentFilter = $agentFilter ?? new AgentFilter($container);
+        $this->scores = new ScoreService($container, $this->agentFilter);
     }
 
-    public function submit(array $game, int $userId, mixed $score, ?string $level, ?string $seed, mixed $meta, ?int $now = null): array
+    public function submit(array $game, int $userId, mixed $score, ?string $level, ?string $seed, mixed $meta, ?int $now = null, mixed $mode = null): array
     {
-        $this->store($game, $userId, $score, $level, $seed, $meta, $now ?? time());
+        if (empty($game['scoring'])) {
+            throw new ScoreRejected('unavailable', 'This game does not keep scores.');
+        }
+        $this->store($game, $userId, $score, $level, $seed, $meta, $now ?? time(), $mode, $this->scores->playerFields($userId));
         return $this->accepted($game, $userId);
     }
 
@@ -34,7 +39,7 @@ class ScoreModel extends Base
      * the next one as `run`. The token is used up only when the score is stored. Rank and best are read after the
      * commit: AgentFilter swallows a SQL error, and PicoDb rolls back the open transaction on one.
      */
-    public function submitRun(array $game, int $userId, mixed $run, mixed $score, ?string $level, ?string $seed, mixed $meta, ?int $now = null): array
+    public function submitRun(array $game, int $userId, mixed $run, mixed $score, ?string $level, ?string $seed, mixed $meta, ?int $now = null, mixed $mode = null): array
     {
         $now ??= time();
         if (empty($game['scoring'])) {
@@ -42,10 +47,11 @@ class ScoreModel extends Base
         }
         $runs = new RunModel($this->container);
         $slug = (string) $game['slug'];
+        $player = $this->scores->playerFields($userId);
         $this->db->startTransaction();
         try {
             $runs->claim($userId, $slug, $run, (int) ($game['scoring']['min_seconds'] ?? 0), $now);
-            $this->store($game, $userId, $score, $level, $seed, $meta, $now);
+            $this->store($game, $userId, $score, $level, $seed, $meta, $now, $mode, $player);
             $next = $runs->issue($userId, $slug, $now);
         } catch (\Throwable $e) {
             $this->db->cancelTransaction();
@@ -64,16 +70,20 @@ class ScoreModel extends Base
     }
 
     // Validates and inserts one score row, or throws ScoreRejected.
-    private function store(array $game, int $userId, mixed $score, ?string $level, ?string $seed, mixed $meta, int $now): void
+    private function store(
+        array $game, int $userId, mixed $score, ?string $level, ?string $seed, mixed $meta, int $now, mixed $mode, array $player
+    ): void
     {
-        if (empty($game['scoring'])) {
-            throw new ScoreRejected('unavailable', 'This game does not keep scores.');
-        }
         $slug = (string) $game['slug'];
         $max = (int) $game['scoring']['max'];
 
         if (! is_int($score) || $score < 0 || $score > $max) {
             throw new ScoreRejected('bad_request', 'Score must be a whole number from 0 to '.$max.'.');
+        }
+        $modes = array_column($game['scoring']['modes'] ?? [], 'id') ?: [''];
+        $mode ??= $modes[0];
+        if (! in_array($mode, $modes, true)) {
+            throw new ScoreRejected('bad_request', 'Invalid mode.');
         }
         if ($level !== null && ! preg_match(self::LEVEL_RE, $level)) {
             throw new ScoreRejected('bad_request', 'Invalid level.');
@@ -101,15 +111,19 @@ class ScoreModel extends Base
             throw new ScoreRejected('rate_limited', 'Slow down: one score every '.self::RATE_LIMIT.' seconds.');
         }
 
-        $this->db->table(self::TABLE)->insert([
+        $this->scores->insertRow([
             'game_slug' => $slug,
             'user_id' => $userId,
             'score' => $score,
+            'mode' => $mode,
+            'season' => $game['scoring']['ruleset'] ?? '1',
+            'trust' => 'client',
+            'eligible' => 1,
             'level' => $level === '' ? null : $level,
             'seed' => $seed === '' ? null : $seed,
             'meta' => $metaJson,
             'created_at' => $now,
-        ]);
+        ] + $player);
     }
 
     public function leaderboard(array $game, string $period = 'all', int $limit = 10, ?int $now = null): array

@@ -271,16 +271,16 @@ test('file rejects missing for any id without a network call', async () => {
   assert.equal(calls.length, 0);
 });
 
-// Kills: posting without csrf_token, as JSON instead of form fields, or without stringifying meta.
+// D3. Kills: dropping mode. Also kills posting without csrf_token, as JSON, or without stringifying meta.
 test('submitScore POSTs form fields with csrf_token and resolves the server result', async () => {
   const { send, calls } = setup({ respond: () => res(200, { accepted: true, rank: 3, best: 640 }) });
-  const r = await send('submitScore', { score: 640, level: 'l1', seed: 's9', meta: { lives: 2 } });
+  const r = await send('submitScore', { score: 640, mode: 'hard', level: 'l1', seed: 's9', meta: { lives: 2 } });
   assert.deepEqual(r.msg.result, { accepted: true, rank: 3, best: 640 });
   assert.equal(calls[0].url, ENDPOINTS.score);
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.credentials, 'same-origin');
   assert.equal(calls[0].init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.deepEqual(form(calls[0].init), { slug: 'arcade', score: '640', level: 'l1', seed: 's9', meta: '{"lives":2}', csrf_token: 'tok123' });
+  assert.deepEqual(form(calls[0].init), { slug: 'arcade', score: '640', mode: 'hard', level: 'l1', seed: 's9', meta: '{"lives":2}', csrf_token: 'tok123' });
 });
 
 // Kills: sending empty level/seed/meta fields the server would then validate, when the game gave none.

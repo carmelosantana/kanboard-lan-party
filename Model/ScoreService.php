@@ -79,25 +79,27 @@ class ScoreService extends Base
             throw new ScoreRejected('bad_request', 'Invalid finished_at.');
         }
 
-        $user = $this->userModel->getById($userId);
-        if (empty($user)) {
-            throw new ScoreRejected('bad_request', 'Unknown user.');
-        }
-        $list = (($opts['bots'] ?? false) === true || $this->agentFilter->agentIds([$userId]) !== []) ? 'bots' : 'humans';
-        $eligible = (int) (bool) ($opts['eligible'] ?? true);
-        $isAdmin = (int) ($user['role'] === Role::APP_ADMIN);
-        $name = ($user['name'] ?? '') !== '' ? $user['name'] : $user['username'];
+        $player = $this->playerFields($userId, ($opts['bots'] ?? false) === true);
+        $list = $player['list'];
 
         // record() opens its own transaction. Call it outside any open transaction.
         // PDO lets us inspect the constraint error after rolling back, including on Postgres.
         $pdo = $this->db->getConnection();
         $pdo->beginTransaction();
         try {
-            $insert = $pdo->prepare('INSERT INTO '.ScoreModel::TABLE.'
-                (game_slug, user_id, score, mode, season, list, trust, eligible, is_admin, name_snapshot, run_ref, level, meta, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, \'server\', ?, ?, ?, ?, ?, ?, ?)');
-            $insert->execute([$game, $userId, $score, $mode, $season, $list, $eligible, $isAdmin, $name,
-                $runRef, $level, $meta, $finishedAt]);
+            $this->insertRow([
+                'game_slug' => $game,
+                'user_id' => $userId,
+                'score' => $score,
+                'mode' => $mode,
+                'season' => $season,
+                'trust' => 'server',
+                'eligible' => (int) (bool) ($opts['eligible'] ?? true),
+                'run_ref' => $runRef,
+                'level' => $level,
+                'meta' => $meta,
+                'created_at' => $finishedAt,
+            ] + $player);
 
             $result = $this->rankedResult($pdo, $game, $userId, $mode, $season, $list, $manifest);
             $pdo->commit();
@@ -116,6 +118,29 @@ class ScoreService extends Base
         }
 
         return $result;
+    }
+
+    /** Resolve player fields before opening a transaction: a failed Agents query can roll it back. */
+    public function playerFields(int $userId, bool $bots = false): array
+    {
+        $user = $this->userModel->getById($userId);
+        if (empty($user)) {
+            throw new ScoreRejected('bad_request', 'Unknown user.');
+        }
+        return [
+            'list' => ($bots || $this->agentFilter->agentIds([$userId]) !== []) ? 'bots' : 'humans',
+            'is_admin' => (int) ($user['role'] === Role::APP_ADMIN),
+            'name_snapshot' => ($user['name'] ?? '') !== '' ? $user['name'] : $user['username'],
+        ];
+    }
+
+    /** Internal write for validated rows. Uses the caller's transaction and propagates PDO errors. */
+    public function insertRow(array $row): void
+    {
+        $insert = $this->db->getConnection()->prepare('INSERT INTO '.ScoreModel::TABLE.'
+            (game_slug, user_id, score, mode, season, list, trust, eligible, is_admin, name_snapshot, run_ref, level, seed, meta, created_at)
+            VALUES (:game_slug, :user_id, :score, :mode, :season, :list, :trust, :eligible, :is_admin, :name_snapshot, :run_ref, :level, :seed, :meta, :created_at)');
+        $insert->execute($row + ['run_ref' => null, 'seed' => null]);
     }
 
     private function recordedResult(string $game, string $runRef, array $manifest): ?array
