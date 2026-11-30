@@ -5,6 +5,7 @@ require_once __DIR__.'/EndpointHarness.php';
 use KanboardTests\units\Base;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Http\Response;
+use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\LanParty\Controller\LauncherController;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\RunModel;
@@ -271,6 +272,24 @@ class LauncherControllerTest extends Base
         $this->assertSame(1, substr_count($html, '<td class="lp-board-score">640</td>'));
         $this->assertStringNotContainsString('aria-label="Mode"', $html);
         $this->assertStringNotContainsString('lp-boards', $this->render('game', ['slug' => 'saltroad']));
+    }
+
+    // D5. Kills: raising the ten-player cap or using the requested limit to set it.
+    public function testGamePageCapsLeaderboardAtTenPlayers(): void
+    {
+        $db = $this->container['db'];
+        $scores = $this->container['lanpartyScores'];
+        foreach (range(601, 611) as $score) {
+            $db->table('users')->insert(['username' => 'player'.$score, 'role' => Role::APP_USER]);
+            $scores->record('arcade', (int) $db->getLastId(), $score, ['run_ref' => 'run-'.$score]);
+        }
+
+        $query = ['slug' => 'arcade'];
+        foreach ([$query, $query + ['limit' => '50']] as $params) {
+            $html = $this->render('game', $params);
+            preg_match_all('/<td class="lp-board-score">(\d+)<\/td>/', $html, $scoresInRows);
+            $this->assertSame(range(611, 602), array_map('intval', $scoresInRows[1]));
+        }
     }
 
     // D5. Kills: ignoring any one board selector, omitting the archived season, or losing selections in the links/form.
