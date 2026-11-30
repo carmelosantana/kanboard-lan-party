@@ -8,12 +8,12 @@ use Kanboard\Core\Http\Response;
 use Kanboard\Core\Security\Role;
 use Kanboard\Model\UserModel;
 use Kanboard\Plugin\LanParty\Controller\ModerationController;
+use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Plugin;
 use PHPUnit\Framework\Attributes\DataProvider;
 
-// Settings → LAN Party: an admin removes one player's scores for a game, or resets the game's board.
-// Each test names the ModerationController / ScoreModel::remove mutation it kills.
+// Settings → LAN Party: admins remove a player's scores, reset the current season, and manage events.
 class ModerationControllerTest extends Base
 {
     use EndpointHarness;
@@ -27,19 +27,34 @@ class ModerationControllerTest extends Base
         $this->setUpEndpoints();
         (new UserModel($this->container))->create(['username' => 'bo', 'name' => 'Bo', 'role' => Role::APP_USER]); // 3
         $this->container['userSession']->initialize($this->container['userModel']->getById(1)); // admin
-        $db = $this->container['db'];
-        foreach ([[2, 'arcade', 1000], [2, 'arcade', 900], [3, 'arcade', 50], [2, 'pop', 10]] as [$uid, $slug, $score]) {
-            $db->table(ScoreModel::TABLE)->insert(['game_slug' => $slug, 'user_id' => $uid, 'score' => $score, 'created_at' => time()]);
+
+        $games = $this->container['gameRegistry']->all();
+        $games['arcade']['scoring']['ruleset'] = 'v2';
+        $registry = $this->createMock(GameRegistry::class);
+        $registry->method('all')->willReturn($games);
+        $registry->method('get')->willReturnCallback(fn ($slug) => $games[$slug] ?? null);
+        unset($this->container['gameRegistry']);
+        $this->container['gameRegistry'] = $registry;
+
+        foreach ([
+            [2, 'arcade', 1000, 'v2', 'humans', 'classic'],
+            [2, 'arcade', 900, 'v2', 'bots', 'hard'],
+            [2, 'arcade', 800, '1', 'humans', 'classic'],
+            [2, 'arcade', 700, '1', 'bots', 'hard'],
+            [3, 'arcade', 50, 'v2', 'humans', 'classic'],
+            [2, 'pop', 10, 'v2', 'humans', 'classic'],
+            [2, 'pop', 5, '1', 'humans', 'classic'],
+        ] as [$uid, $slug, $score, $season, $list, $mode]) {
+            $this->container['db']->table(ScoreModel::TABLE)->insert([
+                'game_slug' => $slug, 'user_id' => $uid, 'score' => $score, 'created_at' => time(),
+                'season' => $season, 'list' => $list, 'mode' => $mode,
+            ]);
         }
     }
 
-    private function scoreCount(string $slug, ?int $userId = null): int
+    private function storedScores(): array
     {
-        $q = $this->container['db']->table(ScoreModel::TABLE)->eq('game_slug', $slug);
-        if ($userId !== null) {
-            $q->eq('user_id', $userId);
-        }
-        return $q->count();
+        return array_map('intval', $this->container['db']->table(ScoreModel::TABLE)->desc('score')->findAllByColumn('score'));
     }
 
     private function remove(array $post): void
@@ -100,6 +115,7 @@ class ModerationControllerTest extends Base
         $this->assertStringContainsString('<option value="3">Bo</option>', $html);
         $this->assertMatchesRegularExpression('/<input type="checkbox" name="confirm" value="1"[^>]*required/', $html);
         $this->assertStringContainsString('<h2>Events</h2>', $html);
+        $this->assertStringContainsString("Reset this season's board", html_entity_decode($html, ENT_QUOTES));
     }
 
     private function eventPost(string $action, array $values = []): void
@@ -212,59 +228,85 @@ class ModerationControllerTest extends Base
         }
     }
 
-    // Kills: removing other players' scores, or other games' scores, along with the chosen player's.
+    // D1, D3, D4. Kills: filtering removal to the current season or one list, or removing other players or games.
     public function testRemovesOnePlayersScoresForOneGame(): void
     {
         $this->remove(['game_slug' => 'arcade', 'user_id' => '2']);
-        $this->assertSame(0, $this->scoreCount('arcade', 2));
-        $this->assertSame(1, $this->scoreCount('arcade', 3));
-        $this->assertSame(1, $this->scoreCount('pop', 2));
+        $this->assertSame([50, 10, 5], $this->storedScores());
         $this->assertStringContainsString('ModerationController', $this->redirect);
     }
 
-    // Kills: ignoring an empty player (reset) or resetting every game.
-    public function testEmptyPlayerResetsTheGamesBoard(): void
+    // D1, D3, D4. Kills: omitting the season or game filter, or resetting only one mode or list.
+    public function testEmptyPlayerResetsOnlyTheGamesCurrentSeason(): void
     {
         $this->remove(['game_slug' => 'arcade', 'user_id' => '']);
-        $this->assertSame(0, $this->scoreCount('arcade'));
-        $this->assertSame(1, $this->scoreCount('pop'));
+        $this->assertSame([800, 700, 10, 5], $this->storedScores());
     }
 
-    // Kills: deleting without the confirmation box ticked.
-    public function testUnconfirmedRemovalDeletesNothing(): void
+    // D3. Kills: resetting an assumed season when the game's ruleset is unavailable.
+    public function testResetLeavesScoresAloneWhenTheGameIsUnavailable(): void
     {
-        $this->remove(['game_slug' => 'arcade', 'confirm' => null]);
-        $this->assertSame(3, $this->scoreCount('arcade'));
+        $before = $this->storedScores();
+        $this->remove(['game_slug' => 'pop', 'user_id' => '']);
+        $this->assertSame($before, $this->storedScores());
     }
 
-    // Kills: skipping the CSRF check on remove.
-    public function testRemoveWithoutCsrfIsForbidden(): void
+    public static function moderationActions(): array
     {
+        return ['reset board' => [''], 'remove player' => ['2']];
+    }
+
+    /**
+     * Kills: deleting without the confirmation box ticked on either action.
+     * @dataProvider moderationActions
+     */
+    #[DataProvider('moderationActions')]
+    public function testUnconfirmedModerationDeletesNothing(string $player): void
+    {
+        $before = $this->storedScores();
+        $this->remove(['game_slug' => 'arcade', 'user_id' => $player, 'confirm' => null]);
+        $this->assertSame($before, $this->storedScores());
+    }
+
+    /**
+     * Kills: skipping the CSRF check on either action.
+     * @dataProvider moderationActions
+     */
+    #[DataProvider('moderationActions')]
+    public function testModerationWithoutCsrfIsForbidden(string $player): void
+    {
+        $before = $this->storedScores();
         $this->expectException(AccessForbiddenException::class);
         try {
-            $this->remove(['game_slug' => 'arcade', 'csrf_token' => null]);
+            $this->remove(['game_slug' => 'arcade', 'user_id' => $player, 'csrf_token' => null]);
         } finally {
-            $this->assertSame(3, $this->scoreCount('arcade'));
+            $this->assertSame($before, $this->storedScores());
         }
     }
 
-    // Kills: relying on the route ACL alone (the action itself lets a non-admin through).
-    public function testNonAdminIsForbiddenEvenWhenRoutedDirectly(): void
+    /**
+     * Kills: relying on the route ACL alone on either action.
+     * @dataProvider moderationActions
+     */
+    #[DataProvider('moderationActions')]
+    public function testNonAdminIsForbiddenEvenWhenRoutedDirectly(string $player): void
     {
+        $before = $this->storedScores();
         $this->container['userSession']->initialize($this->container['userModel']->getById(2));
         $this->expectException(AccessForbiddenException::class);
         try {
-            $this->remove(['game_slug' => 'arcade']);
+            $this->remove(['game_slug' => 'arcade', 'user_id' => $player]);
         } finally {
-            $this->assertSame(3, $this->scoreCount('arcade'));
+            $this->assertSame($before, $this->storedScores());
         }
     }
 
     // Kills: accepting a malformed game slug (the delete would then run on whatever it matches).
     public function testMalformedGameSlugDeletesNothing(): void
     {
+        $before = $this->storedScores();
         $this->remove(['game_slug' => '']);
         $this->remove(['game_slug' => ['arcade']]);
-        $this->assertSame(3, $this->scoreCount('arcade'));
+        $this->assertSame($before, $this->storedScores());
     }
 }

@@ -248,6 +248,29 @@ class ScoreService extends Base
         return [$current, ...$past];
     }
 
+    /** Remove all of a player's runs for one game. */
+    public function remove(string $game, int $userId): int
+    {
+        return $this->db->execute(
+            'DELETE FROM '.ScoreModel::TABLE.' WHERE game_slug = ? AND user_id = ?',
+            [$game, $userId]
+        )->rowCount();
+    }
+
+    /** Reset every mode and list in the game's current ruleset. */
+    public function resetSeason(string $game): int
+    {
+        $scoring = $this->scoring($game);
+        if ($scoring === []) {
+            return 0;
+        }
+
+        return $this->db->execute(
+            'DELETE FROM '.ScoreModel::TABLE.' WHERE game_slug = ? AND season = ?',
+            [$game, $scoring['ruleset'] ?? '1']
+        )->rowCount();
+    }
+
     public function rankOf(string $game, int $userId, string $mode, string $season, string $list): int
     {
         $manifest = ['slug' => $game, 'scoring' => $this->scoring($game)];

@@ -1,5 +1,5 @@
 <div class="page-header"><h2><?= t('LAN Party scores') ?></h2></div>
-<p class="form-help"><?= t('Games report their own scores, so a player can send one they did not earn. Remove a player\'s scores for a game, or leave the player empty to reset the whole board. This cannot be undone.') ?></p>
+<p class="form-help"><?= t('Choose a player to remove their scores for this game across all seasons. Leave the player empty to reset the current season. This cannot be undone.') ?></p>
 <?php if ($games === []): ?>
     <p class="alert"><?= t('No game keeps scores.') ?></p>
 <?php else: ?>
@@ -13,7 +13,7 @@
     </select>
     <label for="lp-mod-user"><?= t('Player') ?></label>
     <select id="lp-mod-user" name="user_id">
-        <option value=""><?= t('Everyone (reset the board)') ?></option>
+        <option value=""><?= t('Reset this season\'s board') ?></option>
         <?php foreach ($players as $id => $name): ?>
         <option value="<?= (int) $id ?>"><?= $this->text->e($name) ?></option>
         <?php endforeach ?>

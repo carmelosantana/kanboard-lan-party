@@ -9,8 +9,8 @@ use Kanboard\Plugin\LanParty\Model\EventModel;
 use Kanboard\Plugin\LanParty\Model\ManifestValidator;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 
-// Settings → LAN Party (admins only, ACL in Plugin.php and checked again here). Scores are client-reported, so an
-// admin can remove scores, reset a board, or manage events.
+// Settings → LAN Party (admins only, ACL in Plugin.php and checked again here).
+// Admins can remove a player's scores across seasons, reset the current season, or manage events.
 class ModerationController extends BaseController
 {
     public function index(): void

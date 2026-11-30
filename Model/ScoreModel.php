@@ -148,17 +148,10 @@ class ScoreModel extends Base
         return $this->scores->best($slug, $userId, level: $level, order: $order);
     }
 
-    /** Admin moderation: deletes one player's scores for a game, or the whole board when $userId is null. */
+    /** Admin moderation: remove a player's scores across seasons or reset the game's current season. */
     public function remove(string $slug, ?int $userId = null): int
     {
-        // A PicoDb query is spent once run, so count and delete each get their own.
-        $query = function () use ($slug, $userId) {
-            $q = $this->db->table(self::TABLE)->eq('game_slug', $slug);
-            return $userId === null ? $q : $q->eq('user_id', $userId);
-        };
-        $count = $query()->count();
-        $query()->remove();
-        return $count;
+        return $userId === null ? $this->scores->resetSeason($slug) : $this->scores->remove($slug, $userId);
     }
 
     /** id => display name of everyone with a score, for the moderation page. */
