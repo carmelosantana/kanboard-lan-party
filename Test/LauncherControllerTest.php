@@ -6,6 +6,7 @@ use KanboardTests\units\Base;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Http\Response;
 use Kanboard\Plugin\LanParty\Controller\LauncherController;
+use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\RunModel;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Plugin;
@@ -259,15 +260,116 @@ class LauncherControllerTest extends Base
         $this->assertSame(1, $this->container['db']->table('lanparty_runs')->eq('token_hash', hash('sha256', $second))->count());
     }
 
-    // Kills: a leaderboard that is not server-rendered, or shows only one of the two periods.
+    // D5. Kills: dropping period links, displaying both tables, or adding tabs for a game without scored modes.
     public function testGamePageLeaderboard(): void
     {
         $game = $this->container['gameRegistry']->get('arcade');
         (new ScoreModel($this->container))->submit($game, 2, 640, null, null, null);
         $html = $this->render('game', ['slug' => 'arcade']);
-        $this->assertStringContainsString('All time', $html);
-        $this->assertStringContainsString('This week', $html);
-        $this->assertSame(2, substr_count($html, '<td class="lp-board-score">640</td>'));
+        $this->assertMatchesRegularExpression('/<a [^>]*period=all[^>]*aria-current="page"[^>]*>All time<\/a>/', $html);
+        $this->assertMatchesRegularExpression('/<a [^>]*period=week[^>]*>This week<\/a>/', $html);
+        $this->assertSame(1, substr_count($html, '<td class="lp-board-score">640</td>'));
+        $this->assertStringNotContainsString('aria-label="Mode"', $html);
+        $this->assertStringNotContainsString('lp-boards', $this->render('game', ['slug' => 'saltroad']));
+    }
+
+    // D5. Kills: ignoring any one board selector, omitting the archived season, or losing selections in the links/form.
+    public function testGamePageRendersTheSelectedBoardAndControls(): void
+    {
+        $this->withScoringModes('arcade');
+        $scores = $this->container['lanpartyScores'];
+        $selected = ['mode' => 'hard', 'season' => 'archived', 'bots' => true];
+        $scores->record('arcade', 2, 611, ['run_ref' => 'selected'] + $selected);
+        foreach ([
+            612 => ['season' => 'current'],
+            613 => ['mode' => 'classic'],
+            614 => ['bots' => false],
+            615 => ['finished_at' => time() - 8 * 86400],
+        ] as $score => $different) {
+            $scores->record('arcade', 2, $score, ['run_ref' => 'run-'.$score] + $different + $selected);
+        }
+
+        $html = $this->render('game', ['slug' => 'arcade', 'season' => 'archived', 'mode' => 'hard', 'list' => 'bots', 'period' => 'week']);
+        $this->assertStringContainsString('<td class="lp-board-score">611</td>', $html);
+        foreach ([612, 613, 614, 615] as $score) {
+            $this->assertStringNotContainsString('<td class="lp-board-score">'.$score.'</td>', $html);
+        }
+        $this->assertMatchesRegularExpression('/<form [^>]*method="get"[^>]*>.*?<select [^>]*name="season"[^>]*>.*?<option value="current">.*?<option value="archived" selected>.*?<button [^>]*type="submit"/s', $html);
+        $this->assertMatchesRegularExpression('/<a [^>]*season=archived&amp;mode=hard&amp;list=bots&amp;period=week[^>]*aria-current="page"[^>]*>Bots<\/a>/', $html);
+        $this->assertMatchesRegularExpression('/<a [^>]*mode=hard&amp;list=humans&amp;period=week[^>]*>Humans<\/a>/', $html);
+        $this->assertMatchesRegularExpression('/<a [^>]*mode=classic[^>]*>Classic<\/a>/', $html);
+        $this->assertMatchesRegularExpression('/<a [^>]*mode=hard[^>]*aria-current="page"[^>]*>Hard<\/a>/', $html);
+        $this->assertMatchesRegularExpression('/<a [^>]*period=week[^>]*aria-current="page"[^>]*>This week<\/a>/', $html);
+        foreach (['controller' => 'LauncherController', 'action' => 'game', 'plugin' => 'LanParty',
+            'slug' => 'arcade', 'mode' => 'hard', 'list' => 'bots', 'period' => 'week'] as $name => $value) {
+            $this->assertMatchesRegularExpression('/<input type="hidden" name="'.$name.'"[^>]*value="'.$value.'"/', $html);
+        }
+        $this->assertCspSafe($html);
+    }
+
+    // D5. Kills: trusting the requested season without checking seasons(), or failing to default absent or unknown filters.
+    public function testGamePageFallsBackForUnknownBoardSelectors(): void
+    {
+        $this->withScoringModes('arcade');
+        $this->container['lanpartyScores']->record('arcade', 2, 610, [
+            'mode' => 'classic', 'run_ref' => 'default-board', 'finished_at' => time() - 8 * 86400,
+        ]);
+        $this->container['lanpartyScores']->record('arcade', 2, 609, [
+            'mode' => 'classic', 'season' => '', 'run_ref' => 'old-empty-season',
+        ]);
+        $this->assertStringContainsString('<td class="lp-board-score">610</td>', $this->render('game', ['slug' => 'arcade']));
+        $html = $this->render('game', ['slug' => 'arcade', 'season' => 'unknown', 'mode' => 'unknown', 'list' => 'unknown', 'period' => 'unknown']);
+        $this->assertStringContainsString('<td class="lp-board-score">610</td>', $html);
+        $this->assertStringContainsString('<option value="current" selected>', $html);
+        foreach (['Classic', 'Humans', 'All time'] as $label) {
+            $this->assertMatchesRegularExpression('/<a [^>]*aria-current="page"[^>]*>'.preg_quote($label, '/').'<\/a>/', $html);
+        }
+    }
+
+    // D5. Kills: dropping Unverified or Admin, showing Unverified on a server run, or rendering a score name raw.
+    public function testGamePageMarksTrustAndAdminAndEscapesNames(): void
+    {
+        $this->container['db']->table('users')->eq('id', 2)->update(['name' => '<b>Amy & friends</b>']);
+        $game = $this->container['gameRegistry']->get('arcade');
+        (new ScoreModel($this->container))->submit($game, 2, 640, null, null, null);
+        $this->container['lanpartyScores']->record('arcade', 1, 650, ['run_ref' => 'admin-run']);
+
+        $html = $this->render('game', ['slug' => 'arcade']);
+        preg_match_all('/<tr>.*?<\/tr>/s', $html, $rows);
+        $this->assertCount(2, $rows[0]);
+        [$admin, $client] = $rows[0];
+        $this->assertStringContainsString('>Admin</span>', $admin);
+        $this->assertStringNotContainsString('Unverified', $admin);
+        $this->assertStringContainsString('>Unverified</span>', $client);
+        $this->assertStringNotContainsString('>Admin</span>', $client);
+        $this->assertStringContainsString('&lt;b&gt;Amy &amp; friends&lt;/b&gt;', $client);
+        $this->assertStringNotContainsString('<b>Amy', $html);
+    }
+
+    // D5. Kills: skipping boards for scored launch-outs, or loading the iframe bridge to render their scores.
+    public function testScoredLaunchOutGameRendersItsBoard(): void
+    {
+        $this->withLaunchy();
+        $this->withScoringModes('launchy', [['id' => 'classic', 'label' => 'Classic']]);
+        $this->container['lanpartyScores']->record('launchy', 2, 620, ['mode' => 'classic', 'season' => 'current', 'run_ref' => 'launchy-run']);
+        $html = $this->render('game', ['slug' => 'launchy']);
+        $this->assertStringContainsString('<td class="lp-board-score">620</td>', $html);
+        $this->assertStringNotContainsString('aria-label="Mode"', $html);
+        $this->assertStringNotContainsString('lanparty-host.js', $html);
+        $this->assertSame(0, $this->container['db']->table(RunModel::TABLE)->count());
+    }
+
+    /** Supply normalized scoring to the controller and the real ScoreService without changing shared fixtures. */
+    private function withScoringModes(string $slug, array $modes = [
+        ['id' => 'classic', 'label' => 'Classic'],
+        ['id' => 'hard', 'label' => 'Hard'],
+    ]): void {
+        $game = $this->container['gameRegistry']->get($slug);
+        $game['scoring'] = ['order' => 'high', 'unit' => 'points', 'max' => 1000, 'ruleset' => 'current', 'modes' => $modes, 'shared' => false];
+        $registry = $this->createMock(GameRegistry::class);
+        $registry->method('get')->with($slug)->willReturn($game);
+        unset($this->container['gameRegistry']);
+        $this->container['gameRegistry'] = $registry;
     }
 
     /** Play button data-lp-* attribute => decoded value, or null when absent. */

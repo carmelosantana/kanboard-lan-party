@@ -96,7 +96,8 @@
 }
 
 .lp-launcher .lp-button:focus-visible,
-.lp-launcher .lp-card:focus-visible {
+.lp-launcher .lp-card:focus-visible,
+.lp-launcher .lp-board-tabs a:focus-visible {
     outline: 3px solid var(--lp-focus);
     outline-offset: 3px;
 }
@@ -197,10 +198,44 @@
 
 /* Leaderboards */
 .lp-launcher .lp-boards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 24px;
     padding: 24px;
+}
+
+.lp-launcher .lp-board-controls,
+.lp-launcher .lp-board-season,
+.lp-launcher .lp-board-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.lp-launcher .lp-board-controls {
+    gap: 12px 24px;
+    margin-bottom: 16px;
+}
+
+.lp-launcher .lp-board-tabs a,
+.lp-launcher .lp-board-season select,
+.lp-launcher .lp-board-season button {
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--lp-muted);
+    border-radius: var(--lp-radius);
+    background: var(--lp-surface);
+    color: var(--lp-text);
+    font: inherit;
+}
+
+.lp-launcher .lp-board-tabs a:hover,
+.lp-launcher .lp-board-tabs a[aria-current="page"] {
+    background: var(--lp-text);
+    color: var(--lp-bg);
+}
+
+.lp-launcher .lp-board-tabs a[aria-current="page"] {
+    font-weight: 700;
 }
 
 .lp-launcher .lp-board-table {

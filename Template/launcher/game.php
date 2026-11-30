@@ -34,26 +34,50 @@
             </p>
         </div>
     </section>
-    <?php if ($board !== []): ?>
+    <?php if ($board !== null): ?>
         <section class="lp-boards">
-            <?php foreach ($board as $label => $rows): ?>
-                <div class="lp-board">
-                    <h2 class="lp-row-title"><?= $this->text->e($label) ?></h2>
-                    <?php if ($rows === []): ?>
-                        <p class="lp-muted"><?= t('No scores yet') ?></p>
-                    <?php else: ?>
-                        <table class="lp-board-table">
-                            <?php foreach ($rows as $row): ?>
-                                <tr>
-                                    <td class="lp-board-rank"><?= (int) $row['rank'] ?></td>
-                                    <td class="lp-board-name"><?= $this->text->e($row['name']) ?></td>
-                                    <td class="lp-board-score"><?= (int) $row['score'] ?></td>
-                                </tr>
+            <h2 class="lp-row-title"><?= t('Leaderboard') ?></h2>
+            <div class="lp-board-controls">
+                <form class="lp-board-season" method="get" action="<?= $this->text->e($board['path']) ?>">
+                    <?php foreach (array_diff_key($board['params'], ['season' => true]) as $name => $value): ?>
+                        <input type="hidden" name="<?= $this->text->e($name) ?>" value="<?= $this->text->e($value) ?>">
+                    <?php endforeach ?>
+                    <label for="lp-board-season"><?= t('Season') ?></label>
+                    <select name="season" id="lp-board-season">
+                        <?php foreach ($board['seasons'] as $season): ?>
+                            <option value="<?= $this->text->e($season) ?>"<?= $season === $board['selected']['season'] ? ' selected' : '' ?>><?= $season === '' ? t('Unnamed season') : $this->text->e($season) ?></option>
+                        <?php endforeach ?>
+                    </select>
+                    <button type="submit"><?= t('Apply') ?></button>
+                </form>
+                <?php foreach ($board['tabs'] as $key => $tab): ?>
+                    <?php if (count($tab['choices']) > 1): ?>
+                        <nav class="lp-board-tabs" aria-label="<?= $this->text->e($tab['label']) ?>">
+                            <?php foreach ($tab['choices'] as $value => $label): ?>
+                                <?php $query = http_build_query(array_replace($board['params'], [$key => $value])); ?>
+                                <a href="<?= $this->text->e($board['path'].'?'.$query) ?>"<?= $value === $board['selected'][$key] ? ' aria-current="page"' : '' ?>><?= $this->text->e($label) ?></a>
                             <?php endforeach ?>
-                        </table>
+                        </nav>
                     <?php endif ?>
-                </div>
-            <?php endforeach ?>
+                <?php endforeach ?>
+            </div>
+            <?php if ($board['rows'] === []): ?>
+                <p class="lp-muted"><?= t('No scores yet') ?></p>
+            <?php else: ?>
+                <table class="lp-board-table">
+                    <?php foreach ($board['rows'] as $row): ?>
+                        <tr>
+                            <td class="lp-board-rank"><?= (int) $row['rank'] ?></td>
+                            <td class="lp-board-name">
+                                <?= $this->text->e($row['name']) ?>
+                                <?php if ($row['trust'] === 'client'): ?><span class="lp-badge"><?= t('Unverified') ?></span><?php endif ?>
+                                <?php if ($row['is_admin']): ?><span class="lp-badge"><?= t('Admin') ?></span><?php endif ?>
+                            </td>
+                            <td class="lp-board-score"><?= (int) $row['score'] ?></td>
+                        </tr>
+                    <?php endforeach ?>
+                </table>
+            <?php endif ?>
         </section>
     <?php endif ?>
 </div>

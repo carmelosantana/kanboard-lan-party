@@ -53,7 +53,7 @@ class LauncherController extends BaseController
                 'title' => $game['title'],
                 'game' => $game,
                 'launch' => $this->helper->url->href($launch['controller'], $launch['action'], ['plugin' => $launch['plugin']]),
-                'board' => [],
+                'board' => $this->scoreBoard($game),
                 'challenge' => null,
                 'run' => null,
             ], loadHost: false);
@@ -63,15 +63,16 @@ class LauncherController extends BaseController
         $slug = $game['slug'];
         $endpoint = fn (string $controller, string $action, array $params = []) =>
             $this->helper->url->to($controller, $action, $params + ['plugin' => 'LanParty']);
+        $challenge = $this->challenge($scores, $game);
+        $boardContext = $challenge === null ? [] : [
+            'level' => $challenge['level'], 'seed' => $challenge['seed'], 'from' => $this->request->getIntegerParam('from'),
+        ];
 
         $this->render('LanParty:launcher/game', [
             'title' => $game['title'],
             'game' => $game,
-            'board' => [
-                t('All time') => $scores->leaderboard($game, 'all'),
-                t('This week') => $scores->leaderboard($game, 'week'),
-            ],
-            'challenge' => $this->challenge($scores, $game),
+            'board' => $this->scoreBoard($game, $boardContext),
+            'challenge' => $challenge,
             'csrf' => $this->token->getReusableCSRFToken(),
             // A scored game's first run token; each accepted score returns the next.
             'run' => isset($game['scoring']) ? (new RunModel($this->container))->issue($this->userSession->getId(), $slug) : null,
@@ -87,6 +88,47 @@ class LauncherController extends BaseController
                 'load' => $endpoint('SaveController', 'load', ['slug' => $slug]),
             ],
         ]);
+    }
+
+    private function scoreBoard(array $game, array $context = []): ?array
+    {
+        if (! isset($game['scoring'])) {
+            return null;
+        }
+
+        $slug = $game['slug'];
+        $scores = $this->lanpartyScores;
+        $seasons = $scores->seasons($slug);
+        $modes = array_column($game['scoring']['modes'], 'label', 'id');
+        $lists = ['humans' => e('Humans'), 'bots' => e('Bots')];
+        $periods = ['all' => e('All time'), 'week' => e('This week')];
+        $choices = [
+            'season' => $seasons,
+            'mode' => array_keys($modes) ?: [''],
+            'list' => array_keys($lists),
+            'period' => array_keys($periods),
+        ];
+        $selected = [];
+        foreach ($choices as $key => $values) {
+            $requested = $this->request->getStringParam($key, $values[0]);
+            $selected[$key] = in_array($requested, $values, true) ? $requested : $values[0];
+        }
+
+        $tabs = [
+            'mode' => ['label' => e('Mode'), 'choices' => $modes],
+            'list' => ['label' => e('Score list'), 'choices' => $lists],
+            'period' => ['label' => e('Period'), 'choices' => $periods],
+        ];
+        $since = $selected['period'] === 'week' ? time() - ScoreModel::WEEK : null;
+        $rows = $scores->top($slug, $selected['mode'], $selected['season'], $selected['list'], 10, $since);
+
+        // A GET form replaces the action's query string, so carry any routing parameters as inputs.
+        $url = $this->helper->url->to('LauncherController', 'game', ['plugin' => 'LanParty', 'slug' => $slug]);
+        [$path, $query] = array_pad(explode('?', $url, 2), 2, '');
+        parse_str($query, $routeParams);
+        $params = $routeParams + $selected + $context;
+
+        return compact('seasons', 'tabs', 'selected', 'rows', 'path', 'params');
     }
 
     // The stylesheet and host bridge are attached here, not in Plugin::initialize(), so only launcher pages load them.
