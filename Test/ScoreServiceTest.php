@@ -5,10 +5,12 @@ use Kanboard\Core\Security\Role;
 use Kanboard\Model\UserModel;
 use Kanboard\Plugin\LanParty\Model\AgentFilter;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
+use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Model\ScoreRejected;
 use Kanboard\Plugin\LanParty\Model\ScoreService;
 use Kanboard\Plugin\LanParty\Schema;
 use KanboardTests\units\Base;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class ScoreServiceTest extends Base
 {
@@ -66,7 +68,7 @@ class ScoreServiceTest extends Base
         $this->assertSame('Amy', $row['name_snapshot']);
         $this->assertSame(1_800_000_000, (int) $row['created_at']);
         $this->assertSame('final', $row['level']);
-        $this->assertSame(['turns' => 7], json_decode($row['meta'], true)['meta']);
+        $this->assertSame(['turns' => 7], json_decode($row['meta'], true, flags: JSON_THROW_ON_ERROR));
     }
 
     // D1, D3, D4. Kills: ignoring the iframe ruleset or omitting defaults and username fallback.
@@ -97,8 +99,26 @@ class ScoreServiceTest extends Base
         $this->assertSame('bots', $this->row('api')['list']);
     }
 
-    // D1, D4. Kills: skipping the run_ref lookup or recalculating the original receipt after standings change.
-    public function testRepeatReturnsOriginalResultAfterStandingsChange(): void
+    // D1. Kills: skipping the run_ref lookup and reaching insert preparation via agent classification.
+    public function testRepeatSkipsInsertAndReturnsTheStoredRunResult(): void
+    {
+        $scores = new ScoreService($this->container, $this->agents);
+        $opts = ['run_ref' => 'same', 'mode' => 'hard', 'season' => 'v3', 'finished_at' => null];
+        $first = $scores->record('deal', 2, 80, $opts);
+        $agents = $this->createMock(AgentFilter::class);
+        $agents->expects($this->never())->method('agentIds');
+        $retry = new ScoreService($this->container, $agents);
+
+        $this->assertSame($first, $retry->record('deal', 2, 80, $opts));
+        $this->assertSame($first, $retry->record('deal', 3, 10, $opts));
+        $this->assertSame(1, $this->container['db']->table('lanparty_scores')->count());
+        $row = $this->row('same');
+        $this->assertSame(80, (int) $row['score']);
+        $this->assertNull($row['meta']);
+    }
+
+    // D1, D4. Kills: replaying a cached rank or ranking the retry's user or board instead of the stored run.
+    public function testRepeatRebuildsRankForTheStoredRunAfterStandingsChange(): void
     {
         $scores = new ScoreService($this->container, $this->agents);
         $opts = ['mode' => 'hard', 'season' => 'v3'];
@@ -108,9 +128,42 @@ class ScoreServiceTest extends Base
         $retry = new ScoreService($this->container, $this->agents);
 
         $this->assertSame(['rank' => 1, 'best' => 80, 'list' => 'humans', 'season' => 'v3'], $first);
-        $this->assertSame($first, $retry->record('deal', 2, 99, ['run_ref' => 'same', 'bots' => true]));
+        $this->assertSame(
+            ['rank' => 2, 'best' => 30, 'list' => 'humans', 'season' => 'v3'],
+            $retry->record('deal', 3, 99, ['run_ref' => 'same', 'mode' => 'easy', 'season' => 'v4', 'bots' => true])
+        );
         $this->assertSame(3, $this->container['db']->table('lanparty_scores')->count());
         $this->assertSame(80, (int) $this->row('same')['score']);
+    }
+
+    /**
+     * D1, D2. Kills: skipping level or meta validation, or coercing a string finish timestamp.
+     * @dataProvider invalidServerFields
+     */
+    #[DataProvider('invalidServerFields')]
+    public function testRejectsInvalidServerFields(array $opts, string $message): void
+    {
+        $scores = new ScoreService($this->container, $this->agents);
+
+        try {
+            $scores->record('arcade', 2, 10, ['run_ref' => 'invalid'] + $opts);
+            $this->fail('Expected invalid server fields to be rejected.');
+        } catch (ScoreRejected $e) {
+            $this->assertSame('bad_request', $e->code);
+            $this->assertSame($message, $e->getMessage());
+        }
+        $this->assertSame(0, $this->container['db']->table('lanparty_scores')->count());
+    }
+
+    public static function invalidServerFields(): array
+    {
+        return [
+            'invalid level characters' => [['level' => 'bad level'], 'Invalid level.'],
+            'non-string level' => [['level' => 123], 'Invalid level.'],
+            'oversize meta' => [['meta' => str_repeat('x', ScoreModel::META_MAX - 1)], 'Meta must be at most 1 KB.'],
+            'invalid JSON' => [['meta' => "\xFF"], 'Meta must be JSON.'],
+            'non-integer timestamp' => [['finished_at' => '1800000000'], 'Invalid finished_at.'],
+        ];
     }
 
     // D1. Kills: treating the unique-key race as a failed write or returning the loser's data.

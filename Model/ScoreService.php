@@ -16,7 +16,10 @@ class ScoreService extends Base
         $this->agentFilter = $agentFilter ?? new AgentFilter($container);
     }
 
-    /** Record one server run. The game and run reference identify its original result on retries. */
+    /**
+     * Record one server run. A repeated run_ref returns the first run's result regardless of
+     * the retry's user or score. Rank and best reflect the current standings on that run's board.
+     */
     public function record(string $game, int $userId, int $score, array $opts): array
     {
         $runRef = $opts['run_ref'] ?? null;
@@ -31,7 +34,7 @@ class ScoreService extends Base
         if ($manifest === null) {
             throw new ScoreRejected('bad_request', 'Unknown game.');
         }
-        $repeat = $this->recordedResult($game, $runRef);
+        $repeat = $this->recordedResult($game, $runRef, $manifest);
         if ($repeat !== null) {
             return $repeat;
         }
@@ -56,6 +59,26 @@ class ScoreService extends Base
             throw new ScoreRejected('bad_request', 'Invalid mode.');
         }
 
+        $level = $opts['level'] ?? null;
+        if ($level !== null && (! is_string($level) || ! preg_match(ScoreModel::LEVEL_RE, $level))) {
+            throw new ScoreRejected('bad_request', 'Invalid level.');
+        }
+        $meta = $opts['meta'] ?? null;
+        if ($meta !== null) {
+            try {
+                $meta = json_encode($meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            } catch (\JsonException $e) {
+                throw new ScoreRejected('bad_request', 'Meta must be JSON.');
+            }
+            if (strlen($meta) > ScoreModel::META_MAX) {
+                throw new ScoreRejected('bad_request', 'Meta must be at most 1 KB.');
+            }
+        }
+        $finishedAt = $opts['finished_at'] ?? time();
+        if (! is_int($finishedAt)) {
+            throw new ScoreRejected('bad_request', 'Invalid finished_at.');
+        }
+
         $user = $this->userModel->getById($userId);
         if (empty($user)) {
             throw new ScoreRejected('bad_request', 'Unknown user.');
@@ -64,25 +87,19 @@ class ScoreService extends Base
         $eligible = (int) (bool) ($opts['eligible'] ?? true);
         $isAdmin = (int) ($user['role'] === Role::APP_ADMIN);
         $name = ($user['name'] ?? '') !== '' ? $user['name'] : $user['username'];
-        $finishedAt = $opts['finished_at'] ?? time();
 
+        // record() opens its own transaction. Call it outside any open transaction.
         // PDO lets us inspect the constraint error after rolling back, including on Postgres.
         $pdo = $this->db->getConnection();
         $pdo->beginTransaction();
         try {
             $insert = $pdo->prepare('INSERT INTO '.ScoreModel::TABLE.'
-                (game_slug, user_id, score, mode, season, list, trust, eligible, is_admin, name_snapshot, run_ref, level, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, \'server\', ?, ?, ?, ?, ?, ?)');
+                (game_slug, user_id, score, mode, season, list, trust, eligible, is_admin, name_snapshot, run_ref, level, meta, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, \'server\', ?, ?, ?, ?, ?, ?, ?)');
             $insert->execute([$game, $userId, $score, $mode, $season, $list, $eligible, $isAdmin, $name,
-                $runRef, $opts['level'] ?? null, $finishedAt]);
+                $runRef, $level, $meta, $finishedAt]);
 
-            $result = $this->rankedResult($pdo, $game, $userId, $mode, $season, $list, $scoring['order'] ?? 'high',
-                $launchOut || $season === $ruleset);
-            // Keep the submission-time rank and best alongside the supplied meta for exact replay.
-            $meta = json_encode(['meta' => $opts['meta'] ?? null, 'result' => $result],
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            $update = $pdo->prepare('UPDATE '.ScoreModel::TABLE.' SET meta = ? WHERE game_slug = ? AND run_ref = ?');
-            $update->execute([$meta, $game, $runRef]);
+            $result = $this->rankedResult($pdo, $game, $userId, $mode, $season, $list, $manifest);
             $pdo->commit();
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -90,7 +107,7 @@ class ScoreService extends Base
             }
             if ($e instanceof PDOException && str_starts_with((string) $e->getCode(), '23')) {
                 // A concurrent insert can win after the lookup. Require the matching row before treating a constraint error as a repeat.
-                $repeat = $this->recordedResult($game, $runRef);
+                $repeat = $this->recordedResult($game, $runRef, $manifest);
                 if ($repeat !== null) {
                     return $repeat;
                 }
@@ -98,26 +115,28 @@ class ScoreService extends Base
             throw $e;
         }
 
-        return $result + ['list' => $list, 'season' => $season];
+        return $result;
     }
 
-    private function recordedResult(string $game, string $runRef): ?array
+    private function recordedResult(string $game, string $runRef, array $manifest): ?array
     {
         $row = $this->db->table(ScoreModel::TABLE)
-            ->columns('meta', 'list', 'season')
+            ->columns('game_slug', 'user_id', 'mode', 'season', 'list')
             ->eq('game_slug', $game)
             ->eq('run_ref', $runRef)
             ->findOne();
         if (empty($row)) {
             return null;
         }
-        return json_decode($row['meta'], true, flags: JSON_THROW_ON_ERROR)['result']
-            + ['list' => $row['list'], 'season' => $row['season']];
+        return $this->rankedResult($this->db->getConnection(), $row['game_slug'], (int) $row['user_id'],
+            $row['mode'], $row['season'], $row['list'], $manifest);
     }
 
     private function rankedResult(
-        PDO $pdo, string $game, int $userId, string $mode, string $season, string $list, string $order, bool $currentSeason
+        PDO $pdo, string $game, int $userId, string $mode, string $season, string $list, array $manifest
     ): array {
+        $order = $manifest['scoring']['order'] ?? 'high';
+        $currentSeason = isset($manifest['launch']) || $season === ($manifest['scoring']['ruleset'] ?? '1');
         $agg = $order === 'low' ? 'MIN' : 'MAX';
         $direction = $order === 'low' ? 1 : -1;
         $filters = 'game_slug = ? AND mode = ? AND season = ? AND list = ? AND eligible = 1';
@@ -132,14 +151,15 @@ class ScoreService extends Base
             GROUP BY s.user_id, b.best');
         $query->execute([...$params, ...$params]);
 
+        $boardKey = ['list' => $list, 'season' => $season];
         $board = $query->fetchAll(PDO::FETCH_ASSOC);
         usort($board, fn ($a, $b) => [$direction * ((int) $a['best'] <=> (int) $b['best']), (int) $a['first_at'], (int) $a['user_id']]
             <=> [0, (int) $b['first_at'], (int) $b['user_id']]);
         foreach ($board as $index => $row) {
             if ((int) $row['user_id'] === $userId) {
-                return ['rank' => $index + 1, 'best' => (int) $row['best']];
+                return ['rank' => $index + 1, 'best' => (int) $row['best']] + $boardKey;
             }
         }
-        return ['rank' => 0, 'best' => null];
+        return ['rank' => 0, 'best' => null] + $boardKey;
     }
 }
