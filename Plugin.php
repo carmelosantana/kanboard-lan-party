@@ -22,9 +22,10 @@ class Plugin extends Base
         );
         $this->container['lanpartyGames'] = array_merge($this->container['lanpartyGames'] ?? [], $ownGames);
 
-        // Launcher pages (lanparty.css is attached by LauncherController itself, so it loads only there).
+        // Launcher pages attach their own stylesheet.
         $this->route->addRoute('lanparty', 'LauncherController', 'index', 'LanParty');
         $this->route->addRoute('lanparty/game/:slug', 'LauncherController', 'game', 'LanParty');
+        $this->route->addRoute('lanparty/scores', 'ScoresController', 'index', 'LanParty');
         $this->hook->on('template:header:dropdown', ['template' => 'LanParty:header/dropdown']);
         $this->hook->on('template:dashboard:sidebar', ['template' => 'LanParty:dashboard/sidebar']);
 

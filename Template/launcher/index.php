@@ -1,4 +1,7 @@
 <div class="lp-launcher">
+    <nav class="lp-boards">
+        <?= $this->url->link(t('Scores'), 'ScoresController', 'index', ['plugin' => 'LanParty'], false, 'lp-button') ?>
+    </nav>
 <?php if ($hero === null): ?>
     <p class="lp-empty"><?= t('No games installed') ?></p>
 <?php else: ?>

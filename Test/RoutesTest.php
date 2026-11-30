@@ -1,6 +1,7 @@
 <?php
 require_once 'tests/units/Base.php';
 
+use Kanboard\Core\Http\Route;
 use KanboardTests\units\Base;
 use Kanboard\Plugin\LanParty\Model\ScoreService;
 use Kanboard\Plugin\LanParty\Plugin;
@@ -33,5 +34,22 @@ class RoutesTest extends Base
         }
         $this->assertSame('lanparty/scores/arcade', $route->findUrl('ScoreController', 'board', ['slug' => 'arcade'], 'LanParty'));
         $this->assertSame('lanparty/load/arcade', $route->findUrl('SaveController', 'load', ['slug' => 'arcade'], 'LanParty'));
+    }
+
+    // D5. Kills: dropping the literal route or registering it after the bridge route.
+    public function testScoresHubIsRegisteredBeforeTheBridge(): void
+    {
+        $paths = [];
+        $route = (new Route($this->container))->enable();
+        $recorder = $this->createMock(Route::class);
+        $recorder->method('addRoute')->willReturnCallback(function (string $path, ...$target) use (&$paths, $route) {
+            $paths[] = $path;
+            return $route->addRoute($path, ...$target);
+        });
+        $this->container['route'] = $recorder;
+        (new Plugin($this->container))->initialize();
+
+        $this->assertSame(['controller' => 'ScoresController', 'action' => 'index', 'plugin' => 'LanParty'], $route->findRoute('lanparty/scores'));
+        $this->assertLessThan(array_search('lanparty/scores/:slug', $paths, true), array_search('lanparty/scores', $paths, true));
     }
 }
