@@ -8,20 +8,24 @@ use KanboardTests\units\Base;
 
 class SchemaV3Test extends Base
 {
-    private PDO $pdo;
-
     protected function setUp(): void
     {
         parent::setUp();
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
-        $this->pdo = $this->container['db']->getConnection();
-        Schema\version_1($this->pdo);
-        Schema\version_2($this->pdo);
+        Schema\version_1($this->pdo());
+        Schema\version_2($this->pdo());
+    }
+
+    // Read the connection each time: a PDO kept in a property outlives the test (PHPUnit keeps finished
+    // test objects), so Postgres refuses to drop the test database for the next test.
+    private function pdo(): PDO
+    {
+        return $this->container['db']->getConnection();
     }
 
     private function addLegacyScore(int $userId): void
     {
-        $insert = $this->pdo->prepare(
+        $insert = $this->pdo()->prepare(
             "INSERT INTO lanparty_scores (game_slug, user_id, score, created_at) VALUES ('pop', ?, 42, 1800000000)"
         );
         $insert->execute([$userId]);
@@ -35,19 +39,19 @@ class SchemaV3Test extends Base
         $users->create(['username' => 'cal', 'name' => '', 'role' => Role::APP_USER]);
         $users->create(['username' => 'bot', 'name' => 'Bot', 'role' => Role::APP_USER]);
         $users->create(['username' => 'dev', 'name' => null, 'role' => Role::APP_MANAGER]);
-        $this->pdo->exec("UPDATE users SET name = 'Site Admin' WHERE id = 1");
+        $this->pdo()->exec("UPDATE users SET name = 'Site Admin' WHERE id = 1");
 
         // Stand in for the Agents plugin at the database layer used by the migration.
-        $this->pdo->exec('CREATE TABLE agents (agent_user_id INTEGER NOT NULL)');
-        $this->pdo->exec('INSERT INTO agents (agent_user_id) VALUES (4)');
+        $this->pdo()->exec('CREATE TABLE agents (agent_user_id INTEGER NOT NULL)');
+        $this->pdo()->exec('INSERT INTO agents (agent_user_id) VALUES (4)');
         foreach ([1, 2, 3, 4, 5, 4] as $userId) {
             $this->addLegacyScore($userId);
         }
 
-        Schema\version_3($this->pdo);
+        Schema\version_3($this->pdo());
 
         $this->assertSame(3, Schema\VERSION);
-        $rows = $this->pdo->query('SELECT * FROM lanparty_scores ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $this->pdo()->query('SELECT * FROM lanparty_scores ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
         $this->assertSame([
             [1, 'humans', 1, 'Site Admin'],
             [2, 'humans', 0, 'Amy'],
@@ -74,24 +78,24 @@ class SchemaV3Test extends Base
     {
         $this->addLegacyScore(1);
 
-        Schema\version_3($this->pdo);
+        Schema\version_3($this->pdo());
 
-        $this->assertSame('humans', $this->pdo->query('SELECT * FROM lanparty_scores')->fetch(PDO::FETCH_ASSOC)['list']);
+        $this->assertSame('humans', $this->pdo()->query('SELECT * FROM lanparty_scores')->fetch(PDO::FETCH_ASSOC)['list']);
     }
 
     // D1. Kills: removing the unique index, making run_ref mandatory, or deduplicating across games.
     public function testRunReferencesAreUniquePerGameWhenPresent(): void
     {
-        Schema\version_3($this->pdo);
+        Schema\version_3($this->pdo());
 
         $this->addLegacyScore(1);
         $this->addLegacyScore(1);
-        $insert = $this->pdo->prepare(
+        $insert = $this->pdo()->prepare(
             "INSERT INTO lanparty_scores (game_slug, user_id, score, created_at, run_ref) VALUES (?, 1, 42, 1800000000, 'run-1')"
         );
         $this->assertTrue($insert->execute(['pop']));
         $this->assertTrue($insert->execute(['other']));
-        $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM lanparty_scores WHERE run_ref IS NULL')->fetchColumn());
+        $this->assertSame(2, (int) $this->pdo()->query('SELECT COUNT(*) FROM lanparty_scores WHERE run_ref IS NULL')->fetchColumn());
 
         try {
             $insert->execute(['pop']);
@@ -104,13 +108,13 @@ class SchemaV3Test extends Base
     // Kills: omitting the events table or a required column, or requiring a game for an all-games event.
     public function testCreatesEventsTable(): void
     {
-        Schema\version_3($this->pdo);
+        Schema\version_3($this->pdo());
 
-        $this->assertSame(1, $this->pdo->exec(
+        $this->assertSame(1, $this->pdo()->exec(
             "INSERT INTO lanparty_events (title, starts_at, ends_at, game_slug, created_by, created_at)
              VALUES ('Open weekend', 1800000000, 1800086400, NULL, 1, 1799990000)"
         ));
-        $event = $this->pdo->query('SELECT id, game_slug FROM lanparty_events')->fetch(PDO::FETCH_ASSOC);
+        $event = $this->pdo()->query('SELECT id, game_slug FROM lanparty_events')->fetch(PDO::FETCH_ASSOC);
         $this->assertGreaterThan(0, (int) $event['id']);
         $this->assertNull($event['game_slug']);
     }
