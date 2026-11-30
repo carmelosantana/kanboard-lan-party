@@ -8,6 +8,7 @@ class ScoresController extends BaseController
 {
     private const LIMIT = 5;
     private const RECENT = 14 * 86400;
+    private const EVENT_LIMIT = 10;
 
     public function index(): void
     {
@@ -25,11 +26,8 @@ class ScoresController extends BaseController
         }
 
         $events = [];
-        $now = time();
-        foreach ((new EventModel($this->container))->all() as $event) {
-            if ($event['starts_at'] > $now || $event['ends_at'] < $now - self::RECENT) {
-                continue;
-            }
+        $eventModel = new EventModel($this->container);
+        foreach ($eventModel->openOrRecent(time(), self::RECENT, self::EVENT_LIMIT) as $event) {
             $slug = $event['game_slug'];
             if ($slug !== null && ! isset($boards[$slug])) {
                 continue;

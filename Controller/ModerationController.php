@@ -29,7 +29,7 @@ class ModerationController extends BaseController
             'title' => t('Settings').' &gt; '.t('LAN Party'),
             'games' => $games,
             'players' => $scores->players(),
-            'events' => $events->all(),
+            'events' => $events->all(EventModel::ADMIN_LIST_LIMIT),
             'editEvent' => $eventId === false ? null : $events->find($eventId),
             'eventTimezone' => new DateTimeZone($this->timezoneModel->getCurrentTimezone()),
             'now' => time(),

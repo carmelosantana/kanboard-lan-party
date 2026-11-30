@@ -7,10 +7,23 @@ class EventModel extends Base
 {
     public const TABLE = 'lanparty_events';
     public const TITLE_MAX = 60;
+    public const ADMIN_LIST_LIMIT = 50;
 
-    public function all(): array
+    public function all(int $limit = self::ADMIN_LIST_LIMIT): array
     {
-        return $this->db->table(self::TABLE)->desc('starts_at')->desc('id')->findAll();
+        return $this->db->table(self::TABLE)->desc('starts_at')->desc('id')->limit($limit)->findAll();
+    }
+
+    public function openOrRecent(int $now, int $withinSeconds, int $limit): array
+    {
+        // Open events end after now, so descending end times put them first.
+        return $this->db->table(self::TABLE)
+            ->lte('starts_at', $now)
+            ->gte('ends_at', $now - $withinSeconds)
+            ->desc('ends_at')
+            ->desc('id')
+            ->limit($limit)
+            ->findAll();
     }
 
     public function find(int $id): ?array

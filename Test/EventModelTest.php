@@ -12,6 +12,57 @@ class EventModelTest extends Base
 {
     use EndpointHarness;
 
+    // D3. Kills: omitting the default cap, ignoring the supplied limit, or sorting oldest first.
+    public function testAdminEventsAreCappedAndNewestFirst(): void
+    {
+        $this->setUpEndpoints();
+        $events = new EventModel($this->container);
+        for ($start = 1; $start <= 51; $start++) {
+            $this->assertTrue($events->save(null, "Event $start", $start, 100, null, 1));
+        }
+
+        $this->assertSame(range(51, 2), array_column($events->all(), 'starts_at'));
+        $this->assertSame([51, 50], array_column($events->all(2), 'starts_at'));
+    }
+
+    // D3, D5. Kills: omitting either window bound, excluding its boundaries, or ordering by start time.
+    public function testOpenOrRecentEventsUseTheWindowAndSortByEndTime(): void
+    {
+        $this->setUpEndpoints();
+        $events = new EventModel($this->container);
+        $day = 86400;
+        $now = 30 * $day;
+        foreach ([
+            ['Old', 1, $now - 15 * $day],
+            ['At cutoff', 2, $now - 14 * $day],
+            ['Recent', 1, $now - 13 * $day],
+            ['Just ended', $now - 1, $now],
+            ['Open', $now - $day, $now + 1],
+            ['Starting now', $now, $now + 2],
+            ['Scheduled', $now + 1, $now + 3],
+        ] as [$title, $start, $end]) {
+            $this->assertTrue($events->save(null, $title, $start, $end, null, 1));
+        }
+
+        $this->assertSame(
+            ['Starting now', 'Open', 'Just ended', 'Recent', 'At cutoff'],
+            array_column($events->openOrRecent($now, 14 * $day, 10), 'title')
+        );
+    }
+
+    // D5. Kills: dropping the row limit or hardcoding it to the hub's value.
+    public function testOpenOrRecentEventsAreCapped(): void
+    {
+        $this->setUpEndpoints();
+        $events = new EventModel($this->container);
+        for ($end = 101; $end <= 111; $end++) {
+            $this->assertTrue($events->save(null, "Event $end", 99, $end, null, 1));
+        }
+
+        $this->assertSame(range(111, 102), array_column($events->openOrRecent(100, 1, 10), 'ends_at'));
+        $this->assertSame([111, 110], array_column($events->openOrRecent(100, 1, 2), 'ends_at'));
+    }
+
     // D3, D4. Kills: excluding the start, including the end, skipping eligibility,
     // filtering by season, ranking across games/modes/lists, or keeping repeat runs.
     public function testEventRanksBestEligibleRunsInsideItsWindow(): void
