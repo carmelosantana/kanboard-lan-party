@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\LanParty;
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
+use Kanboard\Plugin\LanParty\Model\ScoreService;
 
 class Plugin extends Base
 {
@@ -12,6 +13,8 @@ class Plugin extends Base
         $this->container['gameRegistry'] = function ($c) {
             return new GameRegistry($c);
         };
+
+        $this->container['lanpartyScores'] = fn ($c) => new ScoreService($c);
 
         $ownGames = array_map(
             fn (string $path) => ['plugin' => 'LanParty', 'path' => $path],
