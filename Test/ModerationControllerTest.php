@@ -10,6 +10,7 @@ use Kanboard\Model\UserModel;
 use Kanboard\Plugin\LanParty\Controller\ModerationController;
 use Kanboard\Plugin\LanParty\Model\ScoreModel;
 use Kanboard\Plugin\LanParty\Plugin;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 // Settings → LAN Party: an admin removes one player's scores for a game, or resets the game's board.
 // Each test names the ModerationController / ScoreModel::remove mutation it kills.
@@ -60,13 +61,15 @@ class ModerationControllerTest extends Base
         (new Plugin($this->container))->initialize();
         $this->assertSame(['controller' => 'ModerationController', 'action' => 'index', 'plugin' => 'LanParty'], $route->findRoute('lanparty/moderation'));
         $this->assertSame(['controller' => 'ModerationController', 'action' => 'remove', 'plugin' => 'LanParty'], $route->findRoute('lanparty/moderation/remove'));
+        $this->assertSame(['controller' => 'ModerationController', 'action' => 'saveEvent', 'plugin' => 'LanParty'], $route->findRoute('lanparty/moderation/event/save'));
+        $this->assertSame(['controller' => 'ModerationController', 'action' => 'endEvent', 'plugin' => 'LanParty'], $route->findRoute('lanparty/moderation/event/end'));
     }
 
     // Kills: a missing or too-wide ACL entry (any signed-in player could wipe boards).
     public function testOnlyAdminsMayModerate(): void
     {
         $acl = $this->container['applicationAuthorization'];
-        foreach (['index', 'remove'] as $action) {
+        foreach (['index', 'remove', 'saveEvent', 'endEvent'] as $action) {
             $this->assertFalse($acl->isAllowed('ModerationController', $action, Role::APP_USER), $action);
             $this->assertFalse($acl->isAllowed('ModerationController', $action, Role::APP_MANAGER), $action);
             $this->assertTrue($acl->isAllowed('ModerationController', $action, Role::APP_ADMIN), $action);
@@ -96,6 +99,117 @@ class ModerationControllerTest extends Base
         $this->assertStringContainsString('<option value="2">Amy</option>', $html);
         $this->assertStringContainsString('<option value="3">Bo</option>', $html);
         $this->assertMatchesRegularExpression('/<input type="checkbox" name="confirm" value="1"[^>]*required/', $html);
+        $this->assertStringContainsString('<h2>Events</h2>', $html);
+    }
+
+    private function eventPost(string $action, array $values = []): void
+    {
+        $this->post($values + ['csrf_token' => $this->container['token']->getCSRFToken()]);
+        (new ModerationController($this->container))->$action();
+    }
+
+    private function eventValues(): array
+    {
+        return ['title' => str_repeat('界', 60), 'starts_at' => '2024-01-15T09:30',
+            'ends_at' => '2099-01-15T10:45:15', 'game_slug' => ''];
+    }
+
+    // D3. Kills: interpreting local times as UTC, inserting instead of editing, touching score rows,
+    // or letting an already ended event's window expand on a repeated request.
+    public function testAdminCreatesEditsAndEndsAnEvent(): void
+    {
+        $admin = $this->container['userModel']->getById(1);
+        $admin['timezone'] = 'America/New_York';
+        $this->container['userSession']->initialize($admin);
+        $db = $this->container['db'];
+        $scores = $db->table(ScoreModel::TABLE)->asc('id')->findAll();
+        $this->eventPost('saveEvent', $this->eventValues());
+
+        $event = $db->table('lanparty_events')->findOne();
+        $this->assertSame(str_repeat('界', 60), $event['title']);
+        $this->assertNull($event['game_slug']);
+        $this->assertSame(1, (int) $event['created_by']);
+        $this->assertSame(strtotime('2024-01-15 14:30:00 UTC'), (int) $event['starts_at']);
+        $this->assertSame(strtotime('2099-01-15 15:45:15 UTC'), (int) $event['ends_at']);
+
+        $this->get(['event_id' => $event['id']]);
+        $response = $this->createMock(Response::class);
+        $response->expects($this->once())->method('html')->with($this->callback(function (string $html): bool {
+            $this->assertStringContainsString('<h2>Events</h2>', $html);
+            $this->assertStringContainsString(str_repeat('界', 60), $html);
+            $this->assertStringContainsString('value="2024-01-15T09:30:00"', $html);
+            $this->assertStringContainsString('value="2099-01-15T10:45:15"', $html);
+            return true;
+        }));
+        $this->container['response'] = $response;
+        (new ModerationController($this->container))->index();
+
+        $id = ['event_id' => (string) $event['id']];
+        $this->eventPost('saveEvent', $id + ['title' => 'Finals', 'game_slug' => 'arcade'] + $this->eventValues());
+        $this->assertSame(1, $db->table('lanparty_events')->count());
+        $edited = $db->table('lanparty_events')->eq('id', $event['id'])->findOne();
+        $this->assertSame('Finals', $edited['title']);
+        $this->assertSame('arcade', $edited['game_slug']);
+        $this->assertSame($event['created_at'], $edited['created_at']);
+
+        $before = time();
+        $this->eventPost('endEvent', $id);
+        $end = (int) $db->table('lanparty_events')->eq('id', $event['id'])->findOne()['ends_at'];
+        $this->assertGreaterThanOrEqual($before, $end);
+        $this->assertLessThanOrEqual(time(), $end);
+        $db->table('lanparty_events')->eq('id', $event['id'])->update(['ends_at' => $end - 10]);
+        $this->eventPost('endEvent', $id);
+        $this->assertSame($end - 10, (int) $db->table('lanparty_events')->eq('id', $event['id'])->findOne()['ends_at']);
+        $this->assertSame($scores, $db->table(ScoreModel::TABLE)->asc('id')->findAll());
+    }
+
+    // D3. Kills: accepting an oversized/blank title, invalid window, normalized date, or invalid game slug.
+    public function testInvalidEventIsNotSaved(): void
+    {
+        foreach ([
+            ['title' => str_repeat('界', 61)],
+            ['title' => ' '],
+            ['ends_at' => '2024-01-15T09:30'],
+            ['ends_at' => '2024-01-15T09:29'],
+            ['starts_at' => '2024-02-30T09:30'],
+            ['game_slug' => '../arcade'],
+        ] as $invalid) {
+            $this->eventPost('saveEvent', $invalid + $this->eventValues());
+            $this->assertSame(0, $this->container['db']->table('lanparty_events')->count());
+        }
+    }
+
+    public static function refusedEventActions(): array
+    {
+        return [
+            'non-admin save' => ['saveEvent', false],
+            'non-admin end' => ['endEvent', false],
+            'missing CSRF save' => ['saveEvent', true],
+            'missing CSRF end' => ['endEvent', true],
+        ];
+    }
+
+    /**
+     * D3. Kills: skipping the admin or CSRF check on either mutation.
+     * @dataProvider refusedEventActions
+     */
+    #[DataProvider('refusedEventActions')]
+    public function testEventActionIsForbidden(string $action, bool $admin): void
+    {
+        $events = $this->container['db']->table('lanparty_events');
+        $events->insert(['title' => 'Open', 'starts_at' => time() - 10, 'ends_at' => time() + 60,
+            'created_by' => 1, 'created_at' => time()]);
+        $before = $events->findAll();
+        if (! $admin) {
+            $this->container['userSession']->initialize($this->container['userModel']->getById(2));
+        }
+        $this->expectException(AccessForbiddenException::class);
+        try {
+            $values = $action === 'endEvent' ? ['event_id' => (string) $before[0]['id']] : $this->eventValues();
+            $this->eventPost($action, $admin ? ['csrf_token' => null] + $values : $values);
+        } finally {
+            $this->assertSame($before, $events->findAll());
+        }
     }
 
     // Kills: removing other players' scores, or other games' scores, along with the chosen player's.

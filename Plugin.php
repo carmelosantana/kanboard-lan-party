@@ -34,9 +34,11 @@ class Plugin extends Base
         $this->route->addRoute('lanparty/save', 'SaveController', 'save', 'LanParty');
         $this->route->addRoute('lanparty/load/:slug', 'SaveController', 'load', 'LanParty');
 
-        // Settings → LAN Party: admins remove a player's scores or reset a board (scores are client-reported).
+        // Settings → LAN Party: score moderation and event management.
         $this->route->addRoute('lanparty/moderation', 'ModerationController', 'index', 'LanParty');
         $this->route->addRoute('lanparty/moderation/remove', 'ModerationController', 'remove', 'LanParty');
+        $this->route->addRoute('lanparty/moderation/event/save', 'ModerationController', 'saveEvent', 'LanParty');
+        $this->route->addRoute('lanparty/moderation/event/end', 'ModerationController', 'endEvent', 'LanParty');
         $this->applicationAccessMap->add('ModerationController', '*', Role::APP_ADMIN);
         $this->hook->on('template:config:sidebar', ['template' => 'LanParty:config/sidebar']);
     }

@@ -170,6 +170,27 @@ class ScoreService extends Base
             $params[] = $since;
         }
 
+        return $this->rankedRows($order, $current, $filters, $params, $limit);
+    }
+
+    /** Events rank by their own time window across seasons. */
+    public function eventTop(array $event, string $game, string $mode, string $list, int $limit = PHP_INT_MAX): array
+    {
+        if ($event['game_slug'] !== null && $event['game_slug'] !== $game) {
+            return [];
+        }
+
+        return $this->rankedRows(
+            $this->scoring($game)['order'] ?? 'high',
+            true,
+            'game_slug = ? AND mode = ? AND list = ? AND eligible = 1 AND created_at >= ? AND created_at < ?',
+            [$game, $mode, $list, (int) $event['starts_at'], (int) $event['ends_at']],
+            $limit
+        );
+    }
+
+    private function rankedRows(string $order, bool $current, string $filters, array $params, int $limit): array
+    {
         $table = ScoreModel::TABLE;
         $bests = $this->bestsSql($order, $current, $filters);
         $name = $current ? "COALESCE(NULLIF(u.name, ''), u.username)" : "COALESCE(s.name_snapshot, '')";
