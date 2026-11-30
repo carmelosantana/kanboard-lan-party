@@ -65,6 +65,7 @@ class ScoreControllerTest extends Base
             'slug' => 'arcade',
             'scoring' => [
                 'max' => 1000,
+                'ruleset' => 'v2',
                 'modes' => [['id' => 'easy', 'label' => 'Easy'], ['id' => 'hard', 'label' => 'Hard']],
             ],
         ]);
@@ -75,9 +76,40 @@ class ScoreControllerTest extends Base
     public function testSubmitStoresTheRequestedMode(): void
     {
         $this->useScoringModes();
+        $db = $this->container['db'];
+        $db->table('lanparty_scores')->insert([
+            'game_slug' => 'arcade', 'user_id' => 2, 'mode' => 'easy', 'season' => 'v2',
+            'score' => 900, 'created_at' => time() - 60,
+        ]);
         $out = $this->submit(['slug' => 'arcade', 'score' => '640', 'mode' => 'hard']);
         $this->assertSame(200, $out['status']);
-        $this->assertSame('hard', $this->container['db']->table('lanparty_scores')->findOneColumn('mode'));
+        $this->assertSame('hard', $db->table('lanparty_scores')->eq('score', 640)->findOneColumn('mode'));
+        $this->assertSame(640, $out['data']['best']);
+        $this->assertSame(1, $out['data']['rank']);
+    }
+
+    // D2, D3, D4. Kills: returning trust or is_admin to the game, or including another mode, season or list.
+    public function testBoardReturnsTheFrozenShapeFromTheDefaultBoard(): void
+    {
+        $this->useScoringModes();
+        $now = time();
+        foreach ([
+            ['score' => 30, 'level' => 'home', 'trust' => 'server', 'is_admin' => 1],
+            ['score' => 90, 'mode' => 'hard'],
+            ['score' => 80, 'season' => '1'],
+            ['score' => 70, 'list' => 'bots'],
+        ] as $row) {
+            $this->container['db']->table('lanparty_scores')->insert($row + [
+                'game_slug' => 'arcade', 'user_id' => 2, 'created_at' => $now,
+                'mode' => 'easy', 'season' => 'v2', 'list' => 'humans',
+            ]);
+        }
+
+        $out = $this->board(['slug' => 'arcade', 'period' => 'week']);
+        $this->assertSame(200, $out['status']);
+        $this->assertSame(['rows' => [
+            ['rank' => 1, 'user_id' => 2, 'name' => 'Amy', 'score' => 30, 'level' => 'home', 'date' => $now],
+        ]], $out['data']);
     }
 
     // D3. Kills: accepting an unknown mode, consuming its run token, or failing to default an omitted mode.

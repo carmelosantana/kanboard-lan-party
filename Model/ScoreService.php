@@ -8,6 +8,7 @@ use PDOException;
 
 class ScoreService extends Base
 {
+    private const BOARD_FILTERS = 'game_slug = ? AND mode = ? AND season = ? AND list = ? AND eligible = 1';
     private AgentFilter $agentFilter;
 
     public function __construct($container, ?AgentFilter $agentFilter = null)
@@ -101,7 +102,7 @@ class ScoreService extends Base
                 'created_at' => $finishedAt,
             ] + $player);
 
-            $result = $this->rankedResult($pdo, $game, $userId, $mode, $season, $list, $manifest);
+            $result = $this->rankedResult($manifest, $userId, $mode, $season, $list);
             $pdo->commit();
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -146,45 +147,142 @@ class ScoreService extends Base
     private function recordedResult(string $game, string $runRef, array $manifest): ?array
     {
         $row = $this->db->table(ScoreModel::TABLE)
-            ->columns('game_slug', 'user_id', 'mode', 'season', 'list')
+            ->columns('user_id', 'mode', 'season', 'list')
             ->eq('game_slug', $game)
             ->eq('run_ref', $runRef)
             ->findOne();
         if (empty($row)) {
             return null;
         }
-        return $this->rankedResult($this->db->getConnection(), $row['game_slug'], (int) $row['user_id'],
-            $row['mode'], $row['season'], $row['list'], $manifest);
+        return $this->rankedResult($manifest, (int) $row['user_id'], $row['mode'], $row['season'], $row['list']);
     }
 
-    private function rankedResult(
-        PDO $pdo, string $game, int $userId, string $mode, string $season, string $list, array $manifest
+    /** One ranked row per player, with level and badges from the run that first reached the best. */
+    public function top(
+        string $game, string $mode, string $season, string $list, int $limit, ?int $since = null, ?array $scoring = null
     ): array {
-        $order = $manifest['scoring']['order'] ?? 'high';
-        $currentSeason = isset($manifest['launch']) || $season === ($manifest['scoring']['ruleset'] ?? '1');
-        $agg = $order === 'low' ? 'MIN' : 'MAX';
-        $direction = $order === 'low' ? 1 : -1;
-        $filters = 'game_slug = ? AND mode = ? AND season = ? AND list = ? AND eligible = 1';
+        $scoring ??= $this->scoring($game);
+        $current = $season === ($scoring['ruleset'] ?? '1');
+        $order = $scoring['order'] ?? 'high';
+        $filters = self::BOARD_FILTERS.($since === null ? '' : ' AND created_at >= ?');
         $params = [$game, $mode, $season, $list];
+        if ($since !== null) {
+            $params[] = $since;
+        }
+
         $table = ScoreModel::TABLE;
-        $query = $pdo->prepare("SELECT s.user_id, b.best, MIN(s.created_at) AS first_at
-            FROM $table s
-            JOIN (SELECT user_id, $agg(score) AS best FROM $table WHERE $filters GROUP BY user_id) b
-                ON b.user_id = s.user_id AND b.best = s.score
-            JOIN users u ON u.id = s.user_id
-            WHERE $filters".($currentSeason ? ' AND u.is_active = TRUE' : '').'
-            GROUP BY s.user_id, b.best');
-        $query->execute([...$params, ...$params]);
+        $bests = $this->bestsSql($order, $current, $filters);
+        $name = $current ? "COALESCE(NULLIF(u.name, ''), u.username)" : "COALESCE(s.name_snapshot, '')";
+        $rows = $this->select("SELECT b.*, $name AS name, s.level, s.trust, s.is_admin
+            FROM ($bests) b
+            JOIN $table s ON s.id = (SELECT MIN(id) FROM $table
+                WHERE $filters AND user_id = b.user_id AND score = b.best AND created_at = b.first_at)
+            JOIN users u ON u.id = s.user_id", [...$params, ...$params, ...$params])->fetchAll(PDO::FETCH_ASSOC);
+        $this->sortBests($rows, $order);
+
+        $out = [];
+        foreach (array_slice($rows, 0, max(0, $limit)) as $index => $row) {
+            $out[] = [
+                'rank' => $index + 1,
+                'user_id' => (int) $row['user_id'],
+                'name' => $row['name'],
+                'score' => (int) $row['best'],
+                'level' => $row['level'],
+                'date' => (int) $row['first_at'],
+                'trust' => $row['trust'],
+                'is_admin' => (int) $row['is_admin'],
+            ];
+        }
+        return $out;
+    }
+
+    /** A player's personal best across lists. The bridge can also ask for a specific level. */
+    public function best(
+        string $game, int $userId, ?string $mode = null, ?string $season = null, ?string $level = null, ?string $order = null
+    ): ?int {
+        $scoring = $this->scoring($game);
+        $current = $scoring['ruleset'] ?? '1';
+        $mode ??= $scoring['modes'][0]['id'] ?? '';
+        $season ??= $current;
+        $agg = ($order ?? $scoring['order'] ?? 'high') === 'low' ? 'MIN' : 'MAX';
+        $table = ScoreModel::TABLE;
+        $sql = "SELECT $agg(s.score) FROM $table s JOIN users u ON u.id = s.user_id
+            WHERE s.game_slug = ? AND s.user_id = ? AND s.mode = ? AND s.season = ? AND s.eligible = 1"
+            .($season === $current ? ' AND u.is_active = TRUE' : '');
+        $params = [$game, $userId, $mode, $season];
+        if ($level !== null) {
+            $sql .= ' AND s.level = ?';
+            $params[] = $level;
+        }
+        $best = $this->select($sql, $params)->fetchColumn();
+        return $best === null || $best === false ? null : (int) $best;
+    }
+
+    /** The current ruleset is selectable even before its first score. */
+    public function seasons(string $game): array
+    {
+        $current = $this->scoring($game)['ruleset'] ?? '1';
+        $past = $this->db->table(ScoreModel::TABLE)->distinct('season')
+            ->eq('game_slug', $game)->neq('season', $current)->desc('season')->findAllByColumn('season');
+        return [$current, ...$past];
+    }
+
+    public function rankOf(string $game, int $userId, string $mode, string $season, string $list): int
+    {
+        $manifest = ['slug' => $game, 'scoring' => $this->scoring($game)];
+        return $this->rankedResult($manifest, $userId, $mode, $season, $list)['rank'];
+    }
+
+    /** Internal result for a submitted run, using the same rankings as top(). */
+    public function rankedResult(array $manifest, int $userId, string $mode, string $season, string $list): array
+    {
+        $scoring = $manifest['scoring'] ?? [];
+        $order = $scoring['order'] ?? 'high';
+        $current = $season === ($scoring['ruleset'] ?? '1');
+        $params = [$manifest['slug'], $mode, $season, $list];
+        $sql = $this->bestsSql($order, $current, self::BOARD_FILTERS);
+        $board = $this->select($sql, [...$params, ...$params])->fetchAll(PDO::FETCH_ASSOC);
+        $this->sortBests($board, $order);
 
         $boardKey = ['list' => $list, 'season' => $season];
-        $board = $query->fetchAll(PDO::FETCH_ASSOC);
-        usort($board, fn ($a, $b) => [$direction * ((int) $a['best'] <=> (int) $b['best']), (int) $a['first_at'], (int) $a['user_id']]
-            <=> [0, (int) $b['first_at'], (int) $b['user_id']]);
         foreach ($board as $index => $row) {
             if ((int) $row['user_id'] === $userId) {
                 return ['rank' => $index + 1, 'best' => (int) $row['best']] + $boardKey;
             }
         }
         return ['rank' => 0, 'best' => null] + $boardKey;
+    }
+
+    /** Find each player's best and when they reached it, applying identical filters to both passes. */
+    private function bestsSql(string $order, bool $current, string $filters): string
+    {
+        $agg = $order === 'low' ? 'MIN' : 'MAX';
+        $table = ScoreModel::TABLE;
+        return "SELECT s.user_id, b.best, MIN(s.created_at) AS first_at
+            FROM $table s
+            JOIN (SELECT user_id, $agg(score) AS best FROM $table WHERE $filters GROUP BY user_id) b
+                ON b.user_id = s.user_id AND b.best = s.score
+            JOIN users u ON u.id = s.user_id
+            WHERE $filters".($current ? ' AND u.is_active = TRUE' : '').'
+            GROUP BY s.user_id, b.best';
+    }
+
+    private function sortBests(array &$board, string $order): void
+    {
+        $direction = $order === 'low' ? 1 : -1;
+        usort($board, fn ($a, $b) => [$direction * ((int) $a['best'] <=> (int) $b['best']), (int) $a['first_at'], (int) $a['user_id']]
+            <=> [0, (int) $b['first_at'], (int) $b['user_id']]);
+    }
+
+    private function scoring(string $game): array
+    {
+        return isset($this->container['gameRegistry']) ? ($this->container['gameRegistry']->get($game)['scoring'] ?? []) : [];
+    }
+
+    private function select(string $sql, array $params): \PDOStatement
+    {
+        $stmt = $this->db->getConnection()->prepare($sql);
+        $stmt->execute($params);
+        return $stmt;
     }
 }

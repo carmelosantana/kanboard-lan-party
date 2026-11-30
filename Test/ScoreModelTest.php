@@ -51,10 +51,13 @@ class ScoreModelTest extends Base
         return new ScoreModel($this->container, new AgentFilter($this->container, $agentClass));
     }
 
-    private function row(int $userId, int $score, int $createdAt, string $slug = 'pop', ?string $level = null): void
+    private function row(
+        int $userId, int $score, int $createdAt, string $slug = 'pop', ?string $level = null, string $list = 'humans'
+    ): void
     {
         $this->container['db']->table('lanparty_scores')->insert([
             'game_slug' => $slug, 'user_id' => $userId, 'score' => $score, 'level' => $level, 'created_at' => $createdAt,
+            'list' => $list,
         ]);
     }
 
@@ -232,16 +235,17 @@ class ScoreModelTest extends Base
         $this->assertSame([4], array_column($this->model()->leaderboard($this->game(), 'all', 1, self::NOW), 'user_id'));
     }
 
-    // Kills: not consulting AgentFilter, or failing hard when the Agents class is absent.
-    public function testAgentExcludedOnlyWhenAgentsIsPresent(): void
+    // D4. Kills: consulting the live AgentFilter instead of using the list stored with the score.
+    public function testBridgeUsesTheStoredHumansList(): void
     {
-        $this->row(3, 999, self::NOW);
+        $this->row(4, 999, self::NOW, list: 'bots');
+        $this->row(3, 900, self::NOW);
         $this->row(2, 10, self::NOW);
         $with = $this->model(LanPartyStubAgentTable::class)->leaderboard($this->game(), 'all', 10, self::NOW);
-        $this->assertSame([2], array_column($with, 'user_id'));
+        $this->assertSame([3, 2], array_column($with, 'user_id'));
         $this->assertSame(1, $with[0]['rank']);
         $without = $this->model()->leaderboard($this->game(), 'all', 10, self::NOW);
-        $this->assertSame([3, 2], array_column($without, 'user_id'));
+        $this->assertSame($with, $without);
     }
 
     // Kills: rank/best computed before the insert, or from the week board.
@@ -314,7 +318,7 @@ class ScoreModelTest extends Base
     // Kills: submit()'s rank counting agents ahead, ignoring the tie rule, or ranking an agent submitter.
     public function testSubmitRankSkipsAgentsAndHonoursTies(): void
     {
-        $this->row(3, 999, self::NOW - 500); // agent, ahead on score
+        $this->row(3, 999, self::NOW - 500, list: 'bots'); // agent, ahead on score
         $this->row(4, 80, self::NOW - 400);  // reached 80 first
         $m = $this->model(LanPartyStubAgentTable::class);
         $this->assertSame(['accepted' => true, 'rank' => 2, 'best' => 80], $m->submit($this->game(), 2, 80, null, null, null, self::NOW));
@@ -325,14 +329,14 @@ class ScoreModelTest extends Base
         $this->assertSame(2, $low->submit($this->game('low', 1000, 'golf'), 2, 9, null, null, null, self::NOW + 5)['rank']);
     }
 
-    // Kills: agents steering the launcher hero through mostPlayedSlugsSince.
-    public function testMostPlayedSinceIgnoresAgents(): void
+    // D4. Kills: counting stored bot runs in the launcher hero.
+    public function testMostPlayedSinceIgnoresBotRuns(): void
     {
         for ($i = 0; $i < 5; $i++) {
-            $this->row(3, 1, self::NOW, 'botgame');
+            $this->row(4, 1, self::NOW, 'botgame', list: 'bots');
         }
         $this->row(2, 1, self::NOW, 'pop');
         $this->assertSame(['pop'], $this->model(LanPartyStubAgentTable::class)->mostPlayedSlugsSince(self::NOW - 10));
-        $this->assertSame(['botgame', 'pop'], $this->model()->mostPlayedSlugsSince(self::NOW - 10));
+        $this->assertSame(['pop'], $this->model()->mostPlayedSlugsSince(self::NOW - 10));
     }
 }

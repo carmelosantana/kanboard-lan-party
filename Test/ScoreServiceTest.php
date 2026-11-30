@@ -47,6 +47,65 @@ class ScoreServiceTest extends Base
         return $this->container['db']->table('lanparty_scores')->eq('run_ref', $runRef)->findOne();
     }
 
+    // D1, D2, D3, D4. Kills: dropping a board-key or eligibility filter, reversing low order,
+    // ranking repeated runs, or using the wrong tie-break or finish metadata.
+    public function testTopRanksEligibleBestRunsOnOneBoard(): void
+    {
+        $scores = new ScoreService($this->container, $this->agents);
+        $board = ['mode' => 'hard', 'season' => '1'];
+        (new UserModel($this->container))->create(['username' => 'cal', 'role' => Role::APP_USER]);
+        foreach ([
+            [4, 20, 'cal', 110, []],
+            [2, 20, 'amy', 110, ['level' => 'first']],
+            [2, 20, 'same-time', 110, ['level' => 'repeat']],
+            [2, 25, 'worse', 105, []],
+            [1, 20, 'earlier', 100, []],
+            [3, 1, 'agent', 105, []],
+            [2, 1, 'ineligible', 90, ['eligible' => false]],
+            [2, 20, 'ineligible-tie', 90, ['eligible' => false]],
+            [2, 2, 'other-mode', 90, ['mode' => 'easy']],
+            [2, 3, 'other-season', 90, ['season' => 'old']],
+        ] as [$user, $score, $ref, $time, $opts]) {
+            $scores->record('deal', $user, $score, $opts + ['run_ref' => $ref, 'finished_at' => $time] + $board);
+        }
+        $rows = $scores->top('deal', 'hard', '1', 'humans', 10);
+        $this->assertSame([1, 2, 4], array_column($rows, 'user_id'));
+        $this->assertSame([1, 2, 3], array_column($rows, 'rank'));
+        $this->assertSame([
+            'rank' => 2, 'user_id' => 2, 'name' => 'Amy', 'score' => 20, 'level' => 'first', 'date' => 110,
+            'trust' => 'server', 'is_admin' => 1,
+        ], $rows[1]);
+        $this->assertSame([3], array_column($scores->top('deal', 'hard', '1', 'bots', 10), 'user_id'));
+        $this->assertSame([2], array_column($scores->top('deal', 'hard', '1', 'humans', 1, 110), 'user_id'));
+        $this->assertSame(2, $scores->rankOf('deal', 2, 'hard', '1', 'humans'));
+        $this->assertSame(0, $scores->rankOf('deal', 3, 'hard', '1', 'humans'));
+        $this->assertSame(20, $scores->best('deal', 2, 'hard', '1'));
+        $this->assertSame(2, $scores->best('deal', 2, 'easy', '1'));
+        $this->assertSame(3, $scores->best('deal', 2, 'hard', 'old'));
+    }
+
+    // D3, D4. Kills: omitting inactive-user filtering, ranking past seasons with live names,
+    // listing another game's seasons, repeating a season, or sorting the current season with the rest.
+    public function testCurrentSeasonUsesActiveUsersAndPastSeasonsKeepFinishNames(): void
+    {
+        $scores = new ScoreService($this->container, $this->agents);
+        foreach (['v2', 'v2', 'v3', 'v1'] as $index => $season) {
+            $scores->record('arcade', 2, 50, ['run_ref' => 'run-'.$index, 'season' => $season]);
+        }
+        $scores->record('deal', 2, 60, ['run_ref' => 'deal', 'mode' => 'hard', 'season' => 'foreign']);
+        $this->container['db']->table('users')->eq('id', 2)->update(['name' => 'Renamed']);
+        $this->assertSame('Renamed', $scores->top('arcade', '', 'v2', 'humans', 10)[0]['name']);
+        $this->container['db']->table('users')->eq('id', 2)->update(['is_active' => 0]);
+
+        $this->assertSame([], $scores->top('arcade', '', 'v2', 'humans', 10));
+        $this->assertNull($scores->best('arcade', 2, '', 'v2'));
+        $this->assertSame('Amy', $scores->top('arcade', '', 'v1', 'humans', 10)[0]['name']);
+        $this->assertSame('Amy', $scores->top('deal', 'hard', 'foreign', 'humans', 10)[0]['name']);
+        $this->assertSame(50, $scores->best('arcade', 2, '', 'v1'));
+        $this->assertSame(['v2', 'v3', 'v1'], $scores->seasons('arcade'));
+        $this->assertSame(['1', 'foreign'], $scores->seasons('deal'));
+    }
+
     // D1, D2, D4. Kills: dropping finish-time fields or using now instead of finished_at.
     public function testStoresServerScoreAndFinishDetails(): void
     {
