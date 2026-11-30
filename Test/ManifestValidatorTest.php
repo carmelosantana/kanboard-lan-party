@@ -74,6 +74,18 @@ class ManifestValidatorTest extends Base
         $this->assertSame([], (new ManifestValidator())->validate($m));
     }
 
+    public function testLaunchManifestAllowsScoringMetadata(): void
+    {
+        // D3, D6. Kills: keeping the blanket scoring refusal for launch-out games.
+        $m = self::validLaunchManifest();
+        $m['scoring'] = self::validManifest()['scoring'] + [
+            'ruleset' => 'city-1',
+            'modes' => [['id' => 'classic', 'label' => 'Classic']],
+            'shared' => true,
+        ];
+        $this->assertSame([], (new ManifestValidator())->validate($m));
+    }
+
     public static function brokenLaunchRules(): array
     {
         $valid = self::validManifest();
@@ -88,8 +100,17 @@ class ManifestValidatorTest extends Base
             'launch null' => [['launch' => null], $shapeError],
             'missing key' => [['launch' => ['plugin' => 'Launchy', 'controller' => 'PlayController']], $shapeError],
             'fourth key' => [['launch' => $launch + ['extra' => true]], $shapeError],
-            'scoring present' => [['scoring' => $valid['scoring']], 'scoring: not allowed with launch'],
-            'scoring null' => [['scoring' => null], 'scoring: not allowed with launch'],
+            // Kills: skipping scoring validation for launch-out games.
+            'scoring null' => [['scoring' => null], 'scoring: must be an object'],
+            // Kills: applying the iframe run floor to launch-out games.
+            'scoring min_seconds present' => [
+                ['scoring' => $valid['scoring'] + ['min_seconds' => 0]],
+                'scoring.min_seconds: not allowed with launch',
+            ],
+            'scoring min_seconds null' => [
+                ['scoring' => $valid['scoring'] + ['min_seconds' => null]],
+                'scoring.min_seconds: not allowed with launch',
+            ],
             'files non-empty' => [
                 ['files' => [['id' => 'doom-wad', 'label' => 'DOOM.WAD', 'accept' => ['.wad'], 'required' => true]]],
                 'files: must be empty with launch',
@@ -154,6 +175,7 @@ class ManifestValidatorTest extends Base
             return $m;
         };
         $slot = ['id' => 'doom-wad', 'label' => 'DOOM.WAD', 'accept' => ['.wad'], 'required' => true];
+        $mode = ['id' => 'classic', 'label' => 'Classic'];
         $withSlot = fn (string $key, $value) => function (array $m) use ($slot, $key, $value) {
             $s = $slot;
             if ($value === null) {
@@ -260,6 +282,26 @@ class ManifestValidatorTest extends Base
             'scoring.min_seconds negative' => ['scoring.min_seconds', $set('scoring.min_seconds', -1)],
             // Kills: dropping the scoring.min_seconds upper bound (a floor past the run token's lifetime).
             'scoring.min_seconds over a day' => ['scoring.min_seconds', $set('scoring.min_seconds', 86401)],
+            // D3. Kills: skipping the ruleset length or type check.
+            'scoring.ruleset over 32' => ['scoring.ruleset', $set('scoring.ruleset', str_repeat('r', 33))],
+            'scoring.ruleset not string' => ['scoring.ruleset', $set('scoring.ruleset', 1)],
+            // D6. Kills: accepting an empty or keyed list, a malformed mode or a duplicate id.
+            'scoring.modes empty' => ['scoring.modes', $set('scoring.modes', [])],
+            'scoring.modes keyed' => ['scoring.modes', $set('scoring.modes', ['classic' => $mode])],
+            'scoring mode not object' => ['scoring.modes.0', $set('scoring.modes', ['classic'])],
+            'scoring mode duplicate id' => [
+                'scoring.modes.1.id',
+                $set('scoring.modes', [$mode, ['id' => 'classic', 'label' => 'Another label']]),
+            ],
+            // D6. Kills: skipping the id pattern or label length check.
+            'scoring mode invalid id' => ['scoring.modes.0.id', $set('scoring.modes', [['id' => '1classic'] + $mode])],
+            'scoring mode label over 24' => [
+                'scoring.modes.0.label',
+                $set('scoring.modes', [['label' => str_repeat('l', 25)] + $mode]),
+            ],
+            // Kills: coercing the shared flag or treating null as absent.
+            'scoring.shared not bool' => ['scoring.shared', $set('scoring.shared', 'true')],
+            'scoring.shared null' => ['scoring.shared', $set('scoring.shared', null)],
             // Kills: dropping the files list check.
             'files not list' => ['files', $set('files', 'doom.wad')],
             // Kills: dropping the per-slot object check (a string slot).

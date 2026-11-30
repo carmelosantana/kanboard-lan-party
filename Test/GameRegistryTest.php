@@ -146,6 +146,41 @@ class GameRegistryTest extends Base
         $this->assertArrayNotHasKey('launch_out', $duplicateFixture);
     }
 
+    public function testScoringDefaultsApplyToLegacyScoredGames(): void
+    {
+        // D3, D6. Kills: defaulting ruleset to an empty string or enabling scoring on unscored games.
+        $registry = $this->registry([
+            $this->fixture('scored', 'arcade'),
+            $this->fixture('good', 'saltroad'),
+        ]);
+
+        $this->assertSame('1', $registry->get('arcade')['scoring']['ruleset'] ?? null);
+        $this->assertSame([], $registry->get('arcade')['scoring']['modes'] ?? null);
+        $this->assertFalse($registry->get('arcade')['scoring']['shared'] ?? null);
+        $this->assertArrayNotHasKey('scoring', $registry->get('saltroad'));
+    }
+
+    public function testLaunchOutGameKeepsDeclaredScoring(): void
+    {
+        // D3, D6. Kills: applying defaults over explicit scoring values or dropping launch-out scoring.
+        $entry = $this->tmpLaunchGame('action', 'show');
+        $path = $entry['path'].'/game.json';
+        $manifest = json_decode(file_get_contents($path), true);
+        $manifest['scoring'] = [
+            'order' => 'high',
+            'unit' => 'points',
+            'max' => 1000,
+            'ruleset' => 'city-1',
+            'modes' => [['id' => 'classic', 'label' => 'Classic']],
+            'shared' => true,
+        ];
+        file_put_contents($path, json_encode($manifest));
+
+        $game = $this->registry([$entry])->get('launchy');
+        $this->assertTrue($game['launch_out'] ?? false);
+        $this->assertSame($manifest['scoring'], $game['scoring']);
+    }
+
     public function testEntryGameCannotSetLaunchOutFlagInManifest(): void
     {
         // Kills: accepting a manifest-supplied value for the computed launch_out key.

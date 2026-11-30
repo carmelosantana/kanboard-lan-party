@@ -14,6 +14,7 @@ class ManifestValidator
     private const KINDS = ['original', 'engine'];
     private const MODES = ['solo', 'async', 'realtime'];
     private const ORDERS = ['high', 'low'];
+    private const SCORING_MODE_ID_PATTERN = '^[a-z][a-z0-9-]{0,31}$';
     private const MAX_PLAYERS = 16;
 
     public function validate(array $manifest): array
@@ -55,11 +56,7 @@ class ManifestValidator
         $this->validateModes($errors, $manifest['modes'] ?? null);
 
         if (array_key_exists('scoring', $manifest)) {
-            if ($hasLaunch) {
-                $errors[] = 'scoring: not allowed with launch';
-            } else {
-                $this->validateScoring($errors, $manifest['scoring']);
-            }
+            $this->validateScoring($errors, $manifest['scoring'], $hasLaunch);
         }
         if (array_key_exists('files', $manifest)) {
             if (! $hasLaunch) {
@@ -168,7 +165,7 @@ class ManifestValidator
         }
     }
 
-    private function validateScoring(array &$errors, mixed $scoring): void
+    private function validateScoring(array &$errors, mixed $scoring, bool $hasLaunch): void
     {
         if (! is_array($scoring) || array_is_list($scoring)) {
             $errors[] = 'scoring: must be an object';
@@ -181,10 +178,51 @@ class ManifestValidator
         if (! is_int($scoring['max'] ?? null) || $scoring['max'] < 1) {
             $errors[] = 'scoring.max: must be an integer of at least 1';
         }
+        if (array_key_exists('ruleset', $scoring)
+            && (! is_string($scoring['ruleset']) || mb_strlen($scoring['ruleset']) > 32)) {
+            $errors[] = 'scoring.ruleset: must be a string of at most 32 characters';
+        }
+        if (array_key_exists('modes', $scoring)) {
+            $this->validateScoringModes($errors, $scoring['modes']);
+        }
+        if (array_key_exists('shared', $scoring) && ! is_bool($scoring['shared'])) {
+            $errors[] = 'scoring.shared: must be true or false';
+        }
         // Optional: the shortest plausible run, in seconds, before a score is accepted (at most RunModel::TTL).
-        if (array_key_exists('min_seconds', $scoring)
-            && (! is_int($scoring['min_seconds']) || $scoring['min_seconds'] < 0 || $scoring['min_seconds'] > RunModel::TTL)) {
+        if (! array_key_exists('min_seconds', $scoring)) {
+            return;
+        }
+        $minSeconds = $scoring['min_seconds'];
+        if ($hasLaunch) {
+            $errors[] = 'scoring.min_seconds: not allowed with launch';
+        } elseif (! is_int($minSeconds) || $minSeconds < 0 || $minSeconds > RunModel::TTL) {
             $errors[] = 'scoring.min_seconds: must be an integer from 0 to '.RunModel::TTL;
+        }
+    }
+
+    private function validateScoringModes(array &$errors, mixed $modes): void
+    {
+        if (! is_array($modes) || ! array_is_list($modes) || $modes === []) {
+            $errors[] = 'scoring.modes: must be a non-empty list';
+            return;
+        }
+
+        $seen = [];
+        foreach ($modes as $i => $mode) {
+            $field = 'scoring.modes.'.$i;
+            if (! is_array($mode) || array_is_list($mode)) {
+                $errors[] = $field.': must be an object';
+                continue;
+            }
+            $id = $mode['id'] ?? null;
+            if (! is_string($id) || ! preg_match('/'.self::SCORING_MODE_ID_PATTERN.'/D', $id)) {
+                $errors[] = $field.'.id: must match '.self::SCORING_MODE_ID_PATTERN;
+            } elseif (isset($seen[$id])) {
+                $errors[] = $field.'.id: must be unique';
+            } else {
+                $seen[$id] = true;
+            }
+            $this->requireString($errors, $mode, 'label', 24, $field.'.');
         }
     }
 

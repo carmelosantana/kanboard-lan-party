@@ -177,6 +177,9 @@ class GameRegistry extends Base
         if ($errors === [] && isset($manifest['launch'])) {
             $computed['launch_out'] = true;
         }
+        if ($errors === [] && isset($manifest['scoring'])) {
+            $manifest['scoring'] += ['ruleset' => '1', 'modes' => [], 'shared' => false];
+        }
         return array_merge($manifest, $computed);
     }
 
