@@ -106,7 +106,7 @@ class ScoresControllerTest extends Base
 
     private function displayedScores(string $html): array
     {
-        preg_match_all('/<td class="lp-board-score">(\d+)<\/td>/', $html, $matches);
+        preg_match_all('/<td data-col="score">(\d+)<\/td>/', $html, $matches);
         return array_map('intval', $matches[1]);
     }
 

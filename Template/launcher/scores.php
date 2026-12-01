@@ -1,28 +1,24 @@
 <?php $renderBoards = function (array $boards): void { ?>
     <?php if ($boards === []): ?>
-        <p class="lp-muted"><?= t('No scored games installed') ?></p>
+        <?= $this->lanpartyKit->empty(t('No scored games installed'), '') ?>
     <?php endif ?>
     <?php foreach ($boards as ['game' => $game, 'rows' => $rows]): ?>
         <p>
             <?= $this->url->link($this->text->e($game['title']), 'LauncherController', 'game', ['plugin' => 'LanParty', 'slug' => $game['slug']]) ?>
             <?php if (count($game['scoring']['modes']) > 1): ?>
-                <span class="lp-muted">· <?= $this->text->e($game['scoring']['modes'][0]['label']) ?></span>
+                <small>· <?= $this->text->e($game['scoring']['modes'][0]['label']) ?></small>
             <?php endif ?>
         </p>
         <?php if ($rows === []): ?>
-            <p class="lp-muted"><?= t('No scores yet') ?></p>
+            <?= $this->lanpartyKit->empty(t('No scores yet'), '') ?>
         <?php else: ?>
-            <table class="lp-board-table">
+            <table>
                 <caption><?= $this->text->e($game['scoring']['unit']) ?></caption>
                 <?php foreach ($rows as $row): ?>
                     <tr>
-                        <td class="lp-board-rank"><?= (int) $row['rank'] ?></td>
-                        <td class="lp-board-name">
-                            <?= $this->text->e($row['name']) ?>
-                            <?php if ($row['trust'] === 'client'): ?><span class="lp-badge"><?= t('Unverified') ?></span><?php endif ?>
-                            <?php if ($row['is_admin']): ?><span class="lp-badge"><?= t('Admin') ?></span><?php endif ?>
-                        </td>
-                        <td class="lp-board-score"><?= (int) $row['score'] ?></td>
+                        <td data-col="rank"><?= (int) $row['rank'] ?></td>
+                        <td data-col="name"><?= $this->text->e($row['name']) ?><?php if ($row['trust'] === 'client'): ?> <?= $this->lanpartyKit->pill(t('Unverified')) ?><?php endif ?><?php if ($row['is_admin']): ?> <?= $this->lanpartyKit->pill(t('Admin')) ?><?php endif ?></td>
+                        <td data-col="score"><?= (int) $row['score'] ?></td>
                     </tr>
                 <?php endforeach ?>
             </table>
@@ -30,13 +26,13 @@
     <?php endforeach ?>
 <?php }; ?>
 <div class="lp-launcher">
-    <section class="lp-boards">
-        <h2 class="lp-row-title"><?= t('Current season') ?></h2>
+    <section>
+        <h2><?= t('Current season') ?></h2>
         <?php $renderBoards($boards); ?>
     </section>
     <?php if ($events !== []): ?>
-        <section class="lp-boards">
-            <h2 class="lp-row-title"><?= t('Events') ?></h2>
+        <section>
+            <h2><?= t('Events') ?></h2>
             <?php foreach ($events as $event): ?>
                 <section>
                     <h3><?= $this->text->e($event['title']) ?></h3>

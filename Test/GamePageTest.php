@@ -144,7 +144,7 @@ class GamePageTest extends Base
         $this->assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)[^>]*>/i', $html);
         $this->assertDoesNotMatchRegularExpression('/<[^>]+\son[a-z]+\s*=/i', $html);
         $escaped = '&lt;img src=x onerror=alert(1)&gt;';
-        $this->assertMatchesRegularExpression('/<td data-col="name">'.preg_quote($escaped, '/').' <span data-slot="pill" data-tone="neutral">Unverified<\/span><\/td>\s*<td data-col="score">640<\/td>/', $html);
+        $this->assertMatchesRegularExpression('/<td data-col="name">'.preg_quote($escaped, '/').' <span data-slot="pill" data-tone="neutral">Unverified<\/span>\s*<\/td>\s*<td data-col="score">640<\/td>/', $html);
         $this->assertMatchesRegularExpression('/<td data-col="rank">1<\/td>/', $html);
         $this->assertMatchesRegularExpression('/data-slot="callout" data-tone="info"[^>]*>\s*<strong>Beat '.preg_quote($escaped, '/').'’s best: 640<\/strong>\s*<span>Level 3 · Seed abc<\/span>/', $html);
         $this->assertStringNotContainsString('&amp;lt;', $html);
