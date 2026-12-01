@@ -252,24 +252,47 @@ class ScoreService extends Base
     /** Remove all of a player's runs for one game. */
     public function remove(string $game, int $userId): int
     {
-        return $this->db->execute(
-            'DELETE FROM '.ScoreModel::TABLE.' WHERE game_slug = ? AND user_id = ?',
-            [$game, $userId]
-        )->rowCount();
+        return $this->deleteForRemoval($game, $userId);
     }
 
     /** Reset every mode and list in the game's current ruleset. */
     public function resetSeason(string $game): int
     {
-        $scoring = $this->scoring($game);
-        if ($scoring === []) {
+        return $this->deleteForRemoval($game, null);
+    }
+
+    public function countForRemoval(string $game, ?int $userId): int
+    {
+        $scope = $this->removalScope($game, $userId);
+        if ($scope === null) {
             return 0;
         }
+        [$where, $params] = $scope;
+        return (int) $this->select('SELECT COUNT(*) FROM '.ScoreModel::TABLE.' WHERE '.$where, $params)->fetchColumn();
+    }
 
-        return $this->db->execute(
-            'DELETE FROM '.ScoreModel::TABLE.' WHERE game_slug = ? AND season = ?',
-            [$game, $scoring['ruleset'] ?? '1']
-        )->rowCount();
+    private function deleteForRemoval(string $game, ?int $userId): int
+    {
+        $scope = $this->removalScope($game, $userId);
+        if ($scope === null) {
+            return 0;
+        }
+        [$where, $params] = $scope;
+        return $this->db->execute('DELETE FROM '.ScoreModel::TABLE.' WHERE '.$where, $params)->rowCount();
+    }
+
+    /** @return array{string, list<string|int>}|null */
+    private function removalScope(string $game, ?int $userId): ?array
+    {
+        if ($userId !== null) {
+            return ['game_slug = ? AND user_id = ?', [$game, $userId]];
+        }
+
+        $scoring = $this->scoring($game);
+        if ($scoring === []) {
+            return null;
+        }
+        return ['game_slug = ? AND season = ?', [$game, $scoring['ruleset'] ?? '1']];
     }
 
     public function rankOf(string $game, int $userId, string $mode, string $season, string $list): int

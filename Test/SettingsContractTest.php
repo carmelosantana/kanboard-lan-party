@@ -76,7 +76,9 @@ class SettingsContractTest extends Base
         $this->assertCount(2, $selectionForm->querySelectorAll('[data-slot="setting"][data-width="md"]'));
         $this->assertStringContainsString('Only games that keep scores are listed.', $selectionForm->textContent);
         $this->assertStringContainsString("Leave empty to reset this season's board.", $selectionForm->textContent);
-        $this->assertSame('Remove scores…', trim($selectionForm->querySelector('button[type="submit"]')->textContent));
+        $submit = $selectionForm->querySelector('.form-actions > button[type="submit"].btn.btn-blue');
+        $this->assertNotNull($submit);
+        $this->assertSame('Remove scores…', trim($submit->textContent));
 
         foreach ($content->querySelectorAll('[data-slot="setting"]') as $row) {
             $label = $row->querySelector('label[for]');

@@ -50,7 +50,8 @@ class ModerationController extends BaseController
             $this->request->getStringParam('user_id')
         );
         $game = $target === null ? null : $this->gameRegistry->get($target[0]);
-        $players = (new ScoreModel($this->container))->players();
+        $scores = new ScoreModel($this->container);
+        $players = $scores->players();
         if (empty($game['scoring']) || ($target[1] !== null && ! isset($players[$target[1]]))) {
             $this->flash->failure(t('Choose a scoring game and a player or season reset.'));
             $this->redirectToIndex();
@@ -64,17 +65,11 @@ class ModerationController extends BaseController
             return;
         }
 
-        $scores = $this->db->table(ScoreModel::TABLE)->eq('game_slug', $slug);
-        if ($userId === null) {
-            $scores->eq('season', $game['scoring']['ruleset'] ?? '1');
-        } else {
-            $scores->eq('user_id', $userId);
-        }
         $data = [
             'title' => t('Remove scores'),
             'gameTitle' => $game['title'],
             'playerName' => $userId === null ? t('everyone') : $players[$userId],
-            'count' => $scores->count(),
+            'count' => $scores->countForRemoval($slug, $userId),
             'reset' => $userId === null,
             'target' => $params,
         ];

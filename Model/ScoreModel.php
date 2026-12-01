@@ -154,6 +154,11 @@ class ScoreModel extends Base
         return $userId === null ? $this->scores->resetSeason($slug) : $this->scores->remove($slug, $userId);
     }
 
+    public function countForRemoval(string $slug, ?int $userId): int
+    {
+        return $this->scores->countForRemoval($slug, $userId);
+    }
+
     /** id => display name of everyone with a score, for the moderation page. */
     public function players(): array
     {

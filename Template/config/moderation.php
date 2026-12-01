@@ -125,7 +125,7 @@
                         </div>
                     </div>
                     <div class="form-actions">
-                        <button type="submit" class="btn btn-red"><?= t('Remove scores…') ?></button>
+                        <button type="submit" class="btn btn-blue"><?= t('Remove scores…') ?></button>
                     </div>
                 </form>
                 <?php if ($selection !== null): ?>

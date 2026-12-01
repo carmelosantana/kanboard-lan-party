@@ -235,22 +235,31 @@ class ModerationControllerTest extends Base
     // D1, D3, D4. Kills: filtering removal to the current season or one list, or removing other players or games.
     public function testRemovesOnePlayersScoresForOneGame(): void
     {
+        $before = $this->storedScores();
+        $count = (new ScoreModel($this->container))->countForRemoval('arcade', 2);
+        $this->assertSame($before, $this->storedScores());
         $this->remove(['game_slug' => 'arcade', 'user_id' => '2']);
         $this->assertSame([50, 10, 5], $this->storedScores());
+        $this->assertSame(count($before) - count($this->storedScores()), $count);
         $this->assertStringContainsString('ModerationController', $this->redirect);
     }
 
     // D1, D3, D4. Kills: omitting the season or game filter, or resetting only one mode or list.
     public function testEmptyPlayerResetsOnlyTheGamesCurrentSeason(): void
     {
+        $before = $this->storedScores();
+        $count = (new ScoreModel($this->container))->countForRemoval('arcade', null);
+        $this->assertSame($before, $this->storedScores());
         $this->remove(['game_slug' => 'arcade', 'user_id' => '', 'confirmation' => 'reset']);
         $this->assertSame([800, 700, 10, 5], $this->storedScores());
+        $this->assertSame(count($before) - count($this->storedScores()), $count);
     }
 
     // D3. Kills: resetting an assumed season when the game's ruleset is unavailable.
     public function testResetLeavesScoresAloneWhenTheGameIsUnavailable(): void
     {
         $before = $this->storedScores();
+        $this->assertSame(0, (new ScoreModel($this->container))->countForRemoval('pop', null));
         $this->remove(['game_slug' => 'pop', 'user_id' => '', 'confirmation' => 'reset']);
         $this->assertSame($before, $this->storedScores());
     }
