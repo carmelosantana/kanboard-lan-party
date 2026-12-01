@@ -285,6 +285,36 @@ class LauncherControllerTest extends Base
         $this->assertStringNotContainsString('data-col="score"', $unscored);
     }
 
+    public function testGamePageSeasonFormUsesKitControlAndCoreActions(): void
+    {
+        $html = $this->render('game', ['slug' => 'arcade']);
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $forms = $document->querySelectorAll('form:has(select#lp-board-season)');
+        $this->assertCount(1, $forms);
+        $form = $forms->item(0);
+        $this->assertSame('get', $form->getAttribute('method'));
+        $this->assertFalse($form->hasAttribute('data-settings-form'));
+        $this->assertCount(0, $form->querySelectorAll('[data-slot="save-bar"]'));
+        $this->assertCount(1, $form->querySelectorAll('select[name="season"][data-slot="control"]'));
+        $this->assertCount(1, $form->querySelectorAll('.form-actions > button.btn.btn-blue[type="submit"]'));
+    }
+
+    public function testModelessGameShowsOnlyListAndPeriodGroups(): void
+    {
+        $html = $this->render('game', ['slug' => 'arcade']);
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $groups = $document->querySelectorAll('[data-slot="toolbar-filters"] > nav[data-slot="segmented"]');
+        $labels = [];
+        foreach ($groups as $group) {
+            $labels[] = $group->getAttribute('aria-label');
+            foreach ($group->querySelectorAll('a[href]') as $link) {
+                parse_str(parse_url($link->getAttribute('href'), PHP_URL_QUERY), $params);
+                $this->assertArrayNotHasKey('mode', $params);
+            }
+        }
+        $this->assertSame(['List', 'Period'], $labels);
+    }
+
     // D5. Kills: raising the ten-player cap or using the requested limit to set it.
     public function testGamePageCapsLeaderboardAtTenPlayers(): void
     {
@@ -405,7 +435,8 @@ class LauncherControllerTest extends Base
         $this->container['lanpartyScores']->record('launchy', 2, 620, ['mode' => 'classic', 'season' => 'current', 'run_ref' => 'launchy-run']);
         $html = $this->render('game', ['slug' => 'launchy']);
         $this->assertStringContainsString('<td data-col="score">620</td>', $html);
-        $this->assertStringNotContainsString('aria-label="Mode"', $html);
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $this->assertCount(0, $document->querySelectorAll('nav[data-slot="segmented"][aria-label="Leaderboard mode"]'));
         $this->assertStringNotContainsString('lanparty-host.js', $html);
         $this->assertSame(0, $this->container['db']->table(RunModel::TABLE)->count());
     }

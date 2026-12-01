@@ -36,19 +36,33 @@
                     <input type="hidden" name="<?= $this->text->e($name) ?>" value="<?= $this->text->e($value) ?>">
                 <?php endforeach ?>
                 <label for="lp-board-season"><?= t('Season') ?></label>
-                <select name="season" id="lp-board-season">
+                <select name="season" id="lp-board-season" data-slot="control">
                     <?php foreach ($board['seasons'] as $season): ?>
                         <option value="<?= $this->text->e($season) ?>"<?= $season === $board['selected']['season'] ? ' selected' : '' ?>><?= $season === '' ? t('Unnamed season') : $this->text->e($season) ?></option>
                     <?php endforeach ?>
                 </select>
-                <button type="submit" class="btn"><?= t('Apply') ?></button>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-blue"><?= t('Apply') ?></button>
+                </div>
             </form>
+            <?php
+            $filterParams = $board['params'];
+            if ($board['selected']['mode'] === '') {
+                unset($filterParams['mode']);
+            }
+            ?>
             <div data-slot="toolbar">
                 <div data-slot="toolbar-filters">
                     <?php foreach (['mode' => t('Leaderboard mode'), 'list' => t('List'), 'period' => t('Period')] as $key => $name): ?>
+                        <?php
+                        $choices = $board['tabs'][$key]['choices'];
+                        if (count($choices) <= 1) {
+                            continue;
+                        }
+                        ?>
                         <nav data-slot="segmented" aria-label="<?= $name ?>">
-                            <?php foreach ($board['tabs'][$key]['choices'] ?: ['' => e('Default')] as $value => $label): ?>
-                                <?php $query = http_build_query(array_replace($board['params'], [$key => $value])); ?>
+                            <?php foreach ($choices as $value => $label): ?>
+                                <?php $query = http_build_query(array_replace($filterParams, [$key => $value])); ?>
                                 <a href="<?= $this->text->e($board['path'].'?'.$query) ?>"<?= $value === $board['selected'][$key] ? ' aria-current="page"' : '' ?>><?= $this->text->e($label) ?></a>
                             <?php endforeach ?>
                         </nav>
