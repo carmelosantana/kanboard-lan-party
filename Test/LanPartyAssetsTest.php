@@ -38,22 +38,22 @@ class LanPartyAssetsTest extends Base
         return $this->container['helper']->hook->asset('css', 'template:layout:css');
     }
 
-    private function route(string $controller, string $action): void
+    private function route(string $controller, string $action, ?string $plugin = 'LanParty'): void
     {
         unset($this->container['request']);
         $this->container['request'] = new \Kanboard\Core\Http\Request(
-            $this->container, ['REQUEST_METHOD' => 'GET'], ['controller' => $controller, 'action' => $action, 'plugin' => 'LanParty'], [], [], []
+            $this->container, ['REQUEST_METHOD' => 'GET'], ['controller' => $controller, 'action' => $action, 'plugin' => $plugin ?? ''], [], [], []
         );
         $this->container['router']->dispatch();
     }
 
-    private function modules(string $controller, string $action): array
+    private function modulesWithoutHarborPhone(string $controller, string $action, ?string $plugin = 'LanParty'): array
     {
-        $this->route($controller, $action);
+        $this->route($controller, $action, $plugin);
         $requested = [];
         $router = $this->container['router'];
         $this->container['hook']->merge('kit:modules', $requested, [$router->getController(), $router->getPlugin() ?: null]);
-        return $requested;
+        return array_values(array_diff($requested, ['phone']));
     }
 
     private static function stripComments(string $css): string
@@ -100,13 +100,26 @@ class LanPartyAssetsTest extends Base
     {
         $this->mode($mode);
         foreach (['index', 'game', 'GAME', 'Index'] as $action) {
-            $this->assertSame($expected, $this->modules('LauncherController', $action), $action);
+            $this->assertSame($expected, $this->modulesWithoutHarborPhone('LauncherController', $action), $action);
         }
-        $this->assertSame([], $this->modules('LauncherController', 'other'));
+        $this->assertSame([], $this->modulesWithoutHarborPhone('LauncherController', 'other'));
         foreach ([['ScoreController', 'submit'], ['ScoreController', 'board'], ['SaveController', 'save'],
-                  ['SaveController', 'load'], ['ModerationController', 'index'], ['ModerationController', 'remove']] as [$c, $a]) {
-            $this->assertSame([], $this->modules($c, $a), "$c::$a");
+                  ['SaveController', 'load'], ['ModerationController', 'remove']] as [$c, $a]) {
+            $this->assertSame([], $this->modulesWithoutHarborPhone($c, $a), "$c::$a");
         }
+    }
+
+    public function testKitModulesRequestSettingsOnlyForTheSettingsController(): void
+    {
+        $this->mode('harbor');
+        foreach (['index', 'confirmRemove'] as $action) {
+            $this->assertSame(['settings'], $this->modulesWithoutHarborPhone('ModerationController', $action));
+        }
+        foreach (['remove', 'saveEvent', 'endEvent'] as $action) {
+            $this->assertSame([], $this->modulesWithoutHarborPhone('ModerationController', $action));
+        }
+        $this->assertSame([], $this->modulesWithoutHarborPhone('DashboardController', 'show', null));
+        $this->assertSame([], $this->modulesWithoutHarborPhone('ModerationController', 'index', 'OtherPlugin'));
     }
 
     /**
@@ -123,7 +136,7 @@ class LanPartyAssetsTest extends Base
         // and the kit-media.css count below are what keep Harbor 2.0 from being asked for `media`.
         $logger->expects($this->never())->method('warning');
         $this->container['logger'] = $logger;
-        $this->route('LauncherController', 'game');
+        $this->assertSame($expected, $this->modulesWithoutHarborPhone('LauncherController', 'game'));
         $this->container['dispatcher']->dispatch(new Event(), 'app.bootstrap');
         $css = $this->css();
         $this->assertSame(1, substr_count($css, 'plugins/Harbor/Assets/css/kit-float.css'));

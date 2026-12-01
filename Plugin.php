@@ -9,20 +9,25 @@ use Kanboard\Plugin\LanParty\Model\ScoreService;
 
 class Plugin extends Base
 {
-    /** The Harbor whose media module the launcher's markup follows (plugin.json `recommends`). */
+    /** The Harbor whose media module the launcher's markup follows at runtime. */
     public const HARBOR_MIN = '2.1.0';
 
     public function initialize(): void
     {
         $this->helper->register('lanpartyKit', LanPartyKitHelper::class);
-        // Harbor asks at app.bootstrap, after routing: media (which pulls float) on 2.1.0, float alone on 2.0.
+        // Harbor asks at app.bootstrap, after routing.
         $this->hook->on('kit:modules', function (string $controller, ?string $plugin): array {
-            $launcher = strcasecmp($controller, 'LauncherController') === 0 && strcasecmp((string) $plugin, 'LanParty') === 0
-                && in_array(strtolower($this->router->getAction()), ['index', 'game'], true);
-            if (! $launcher) {
+            if (strcasecmp((string) $plugin, 'LanParty') !== 0) {
                 return [];
             }
-            return $this->helper->lanpartyKit->harbor() ? ['media'] : ['float'];
+            $action = strtolower($this->router->getAction());
+            if (strcasecmp($controller, 'ModerationController') === 0 && in_array($action, ['index', 'confirmremove'], true)) {
+                return ['settings'];
+            }
+            if (strcasecmp($controller, 'LauncherController') === 0 && in_array($action, ['index', 'game'], true)) {
+                return $this->helper->lanpartyKit->harbor() ? ['media'] : ['float'];
+            }
+            return [];
         });
 
         $this->container['gameRegistry'] = function ($c) {
@@ -52,6 +57,7 @@ class Plugin extends Base
 
         // Settings → LAN Party: score moderation and event management.
         $this->route->addRoute('lanparty/moderation', 'ModerationController', 'index', 'LanParty');
+        $this->route->addRoute('lanparty/moderation/confirm', 'ModerationController', 'confirmRemove', 'LanParty');
         $this->route->addRoute('lanparty/moderation/remove', 'ModerationController', 'remove', 'LanParty');
         $this->route->addRoute('lanparty/moderation/event/save', 'ModerationController', 'saveEvent', 'LanParty');
         $this->route->addRoute('lanparty/moderation/event/end', 'ModerationController', 'endEvent', 'LanParty');
@@ -62,7 +68,7 @@ class Plugin extends Base
     public function getPluginName(): string        { return 'LanParty'; }
     public function getPluginDescription(): string { return t('A game launcher with leaderboards and challenges for your team.'); }
     public function getPluginAuthor(): string      { return 'Carmelo Santana'; }
-    public function getPluginVersion(): string     { return '0.4.0'; }
+    public function getPluginVersion(): string     { return '0.5.0'; }
     public function getPluginHomepage(): string    { return 'https://github.com/carmelosantana/kanboard-lan-party'; }
     public function getCompatibleVersion(): string { return '>=1.2.47'; }
 }

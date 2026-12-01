@@ -16,6 +16,11 @@ class ModerationController extends BaseController
     public function index(): void
     {
         $this->requireAdmin();
+        $this->renderIndex();
+    }
+
+    private function renderIndex(?array $selection = null): void
+    {
         $scores = new ScoreModel($this->container);
         $games = [];
         foreach ($this->gameRegistry->all() as $slug => $game) {
@@ -29,6 +34,7 @@ class ModerationController extends BaseController
             'title' => t('Settings').' &gt; '.t('LAN Party'),
             'games' => $games,
             'players' => $scores->players(),
+            'selection' => $selection,
             'events' => $events->all(EventModel::ADMIN_LIST_LIMIT),
             'editEvent' => $eventId === false ? null : $events->find($eventId),
             'eventTimezone' => new DateTimeZone($this->timezoneModel->getCurrentTimezone()),
@@ -36,23 +42,80 @@ class ModerationController extends BaseController
         ]));
     }
 
+    public function confirmRemove(): void
+    {
+        $this->requireAdmin();
+        $target = $this->removalTarget(
+            $this->request->getStringParam('game_slug'),
+            $this->request->getStringParam('user_id')
+        );
+        $game = $target === null ? null : $this->gameRegistry->get($target[0]);
+        $players = (new ScoreModel($this->container))->players();
+        if (empty($game['scoring']) || ($target[1] !== null && ! isset($players[$target[1]]))) {
+            $this->flash->failure(t('Choose a scoring game and a player or season reset.'));
+            $this->redirectToIndex();
+            return;
+        }
+
+        [$slug, $userId] = $target;
+        $params = ['plugin' => 'LanParty', 'game_slug' => $slug, 'user_id' => $userId ?? ''];
+        if ($this->request->getStringParam('select_target') === '1') {
+            $this->renderIndex($params);
+            return;
+        }
+
+        $scores = $this->db->table(ScoreModel::TABLE)->eq('game_slug', $slug);
+        if ($userId === null) {
+            $scores->eq('season', $game['scoring']['ruleset'] ?? '1');
+        } else {
+            $scores->eq('user_id', $userId);
+        }
+        $data = [
+            'title' => t('Remove scores'),
+            'gameTitle' => $game['title'],
+            'playerName' => $userId === null ? t('everyone') : $players[$userId],
+            'count' => $scores->count(),
+            'reset' => $userId === null,
+            'target' => $params,
+        ];
+        $this->response->html($this->request->isAjax()
+            ? $this->template->render('LanParty:config/remove_confirm', $data)
+            : $this->helper->layout->config('LanParty:config/remove_confirm', $data));
+    }
+
     public function remove(): void
     {
         $this->requireAdmin();
+        if (! $this->request->isPost()) {
+            $this->redirectToIndex();
+            return;
+        }
         $this->checkCSRFForm();
-        $slug = $this->request->getRawValue('game_slug');
-        $user = $this->request->getRawValue('user_id');
-        $userId = is_string($user) && ctype_digit($user) ? (int) $user : null;
-        if (! is_string($slug) || ! preg_match(ManifestValidator::SLUG_PATTERN, $slug)
-            || ($user !== null && $user !== '' && $userId === null)) {
-            $this->flash->failure(t('Choose a game.'));
-        } elseif ($this->request->getRawValue('confirm') !== '1') {
-            $this->flash->failure(t('Tick the box to confirm the removal.'));
+        $target = $this->removalTarget($this->request->getRawValue('game_slug'), $this->request->getRawValue('user_id'));
+        if ($target === null) {
+            $this->flash->failure(t('Choose a scoring game and a player or season reset.'));
+        } elseif ($this->request->getRawValue('confirmed') !== '1') {
+            $this->flash->failure(t('Confirm the removal before deleting scores.'));
+        } elseif ($target[1] === null && $this->request->getRawValue('confirmation') !== 'reset') {
+            $this->flash->failure(t('Type “reset” to confirm the season reset.'));
         } else {
-            $count = (new ScoreModel($this->container))->remove($slug, $userId);
+            $count = (new ScoreModel($this->container))->remove(...$target);
             $this->flash->success(t('%d scores removed.', $count));
         }
         $this->redirectToIndex();
+    }
+
+    /** @return array{string, ?int}|null */
+    private function removalTarget(mixed $slug, mixed $player): ?array
+    {
+        if (! is_string($slug) || ! preg_match(ManifestValidator::SLUG_PATTERN.'D', $slug)) {
+            return null;
+        }
+        if ($player === null || $player === '') {
+            return [$slug, null];
+        }
+        $userId = filter_var($player, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 2147483647]]);
+        return $userId === false ? null : [$slug, $userId];
     }
 
     public function saveEvent(): void

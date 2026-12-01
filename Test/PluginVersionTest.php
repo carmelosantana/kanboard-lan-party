@@ -10,7 +10,7 @@ class PluginVersionTest extends Base
     public function testVersionsAgree(): void
     {
         $json = json_decode(file_get_contents(__DIR__.'/../plugin.json'), true);
-        $this->assertSame('0.4.0', $json['version']);
+        $this->assertSame('0.5.0', $json['version']);
         $this->assertSame($json['version'], (new Plugin($this->container))->getPluginVersion());
         $this->assertSame([], $json['requires']);
         $this->assertSame(['Agents', 'Harbor'], array_column($json['recommends'], 'plugin'));
@@ -19,10 +19,10 @@ class PluginVersionTest extends Base
             $json['recommends'][0]
         );
         $this->assertSame(
-            ['plugin' => 'Harbor', 'min_version' => '2.1.0', 'reason' => 'draws the game library with the suite\'s design system'],
+            ['plugin' => 'Harbor', 'min_version' => '2.3.0', 'reason' => 'draws the game library with the suite\'s design system'],
             $json['recommends'][1]
         );
         $this->assertSame('2.1.0', Plugin::HARBOR_MIN);
-        $this->assertSame(Plugin::HARBOR_MIN, $json['recommends'][1]['min_version']);
+        $this->assertSame('2.3.0', $json['recommends'][1]['min_version']);
     }
 }

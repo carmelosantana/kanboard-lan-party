@@ -36,6 +36,17 @@ class RoutesTest extends Base
         $this->assertSame('lanparty/load/arcade', $route->findUrl('SaveController', 'load', ['slug' => 'arcade'], 'LanParty'));
     }
 
+    public function testModerationConfirmationRoute(): void
+    {
+        $route = $this->container['route'];
+        $route->enable();
+        (new Plugin($this->container))->initialize();
+        $this->assertSame(
+            ['controller' => 'ModerationController', 'action' => 'confirmRemove', 'plugin' => 'LanParty'],
+            $route->findRoute('lanparty/moderation/confirm')
+        );
+    }
+
     // D5. Kills: dropping the literal route or registering it after the bridge route.
     public function testScoresHubIsRegisteredBeforeTheBridge(): void
     {

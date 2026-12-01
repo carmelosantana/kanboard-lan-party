@@ -57,10 +57,10 @@ class ModerationControllerTest extends Base
         return array_map('intval', $this->container['db']->table(ScoreModel::TABLE)->desc('score')->findAllByColumn('score'));
     }
 
-    private function remove(array $post): void
+    private function remove(array $post, string $method = 'POST'): void
     {
-        $post += ['csrf_token' => $this->container['token']->getCSRFToken(), 'confirm' => '1'];
-        $this->container['request'] = new \Kanboard\Core\Http\Request($this->container, ['REQUEST_METHOD' => 'POST'], [], array_filter($post, fn ($v) => $v !== null), [], []);
+        $post += ['csrf_token' => $this->container['token']->getCSRFToken(), 'confirmed' => '1'];
+        $this->container['request'] = new \Kanboard\Core\Http\Request($this->container, ['REQUEST_METHOD' => $method], [], array_filter($post, fn ($v) => $v !== null), [], []);
         $this->redirect = '';
         $resp = $this->createMock(Response::class);
         $resp->method('redirect')->willReturnCallback(function ($url) { $this->redirect = (string) $url; });
@@ -84,7 +84,7 @@ class ModerationControllerTest extends Base
     public function testOnlyAdminsMayModerate(): void
     {
         $acl = $this->container['applicationAuthorization'];
-        foreach (['index', 'remove', 'saveEvent', 'endEvent'] as $action) {
+        foreach (['index', 'confirmRemove', 'remove', 'saveEvent', 'endEvent'] as $action) {
             $this->assertFalse($acl->isAllowed('ModerationController', $action, Role::APP_USER), $action);
             $this->assertFalse($acl->isAllowed('ModerationController', $action, Role::APP_MANAGER), $action);
             $this->assertTrue($acl->isAllowed('ModerationController', $action, Role::APP_ADMIN), $action);
@@ -99,7 +99,7 @@ class ModerationControllerTest extends Base
         $this->assertContains(['template' => 'LanParty:config/sidebar'], $this->container['hook']->getListeners('template:config:sidebar'));
     }
 
-    // Kills: a page without the CSRF token, the scored games, the players or the confirmation box.
+    // Kills: the first step posting directly to removal, or losing a game or player option.
     public function testIndexShowsTheConfirmationForm(): void
     {
         $this->get([]);
@@ -113,8 +113,12 @@ class ModerationControllerTest extends Base
         $this->assertStringNotContainsString('<option value="saltroad">', $html, 'games without scores are not offered');
         $this->assertStringContainsString('<option value="2">Amy</option>', $html);
         $this->assertStringContainsString('<option value="3">Bo</option>', $html);
-        $this->assertMatchesRegularExpression('/<input type="checkbox" name="confirm" value="1"[^>]*required/', $html);
-        $this->assertStringContainsString('<h2>Events</h2>', $html);
+        $this->assertStringContainsString('method="get" action="', $html);
+        $this->assertStringContainsString('action=confirmRemove', $html);
+        $this->assertStringContainsString('Remove scores…', $html);
+        $this->assertStringNotContainsString('name="confirm"', $html);
+        $this->assertStringNotContainsString('name="confirmed"', $html);
+        $this->assertStringContainsString('<h3>Events</h3>', $html);
         $this->assertStringContainsString("Reset this season's board", html_entity_decode($html, ENT_QUOTES));
     }
 
@@ -151,7 +155,7 @@ class ModerationControllerTest extends Base
         $this->get(['event_id' => $event['id']]);
         $response = $this->createMock(Response::class);
         $response->expects($this->once())->method('html')->with($this->callback(function (string $html): bool {
-            $this->assertStringContainsString('<h2>Events</h2>', $html);
+            $this->assertStringContainsString('<h3>Events</h3>', $html);
             $this->assertStringContainsString(str_repeat('界', 60), $html);
             $this->assertStringContainsString('value="2024-01-15T09:30:00"', $html);
             $this->assertStringContainsString('value="2099-01-15T10:45:15"', $html);
@@ -239,7 +243,7 @@ class ModerationControllerTest extends Base
     // D1, D3, D4. Kills: omitting the season or game filter, or resetting only one mode or list.
     public function testEmptyPlayerResetsOnlyTheGamesCurrentSeason(): void
     {
-        $this->remove(['game_slug' => 'arcade', 'user_id' => '']);
+        $this->remove(['game_slug' => 'arcade', 'user_id' => '', 'confirmation' => 'reset']);
         $this->assertSame([800, 700, 10, 5], $this->storedScores());
     }
 
@@ -247,7 +251,7 @@ class ModerationControllerTest extends Base
     public function testResetLeavesScoresAloneWhenTheGameIsUnavailable(): void
     {
         $before = $this->storedScores();
-        $this->remove(['game_slug' => 'pop', 'user_id' => '']);
+        $this->remove(['game_slug' => 'pop', 'user_id' => '', 'confirmation' => 'reset']);
         $this->assertSame($before, $this->storedScores());
     }
 
@@ -257,15 +261,80 @@ class ModerationControllerTest extends Base
     }
 
     /**
-     * Kills: deleting without the confirmation box ticked on either action.
+     * Kills: deleting without the explicit confirmation on either action.
      * @dataProvider moderationActions
      */
     #[DataProvider('moderationActions')]
-    public function testUnconfirmedModerationDeletesNothing(string $player): void
+    public function testUnconfirmedRemovalDeletesNothing(string $player): void
     {
         $before = $this->storedScores();
-        $this->remove(['game_slug' => 'arcade', 'user_id' => $player, 'confirm' => null]);
+        $this->remove(['game_slug' => 'arcade', 'user_id' => $player, 'confirmed' => null, 'confirmation' => 'reset']);
         $this->assertSame($before, $this->storedScores());
+    }
+
+    public function testRemoveRefusesWithoutConfirmation(): void
+    {
+        $before = $this->storedScores();
+        $this->remove(['game_slug' => 'arcade', 'user_id' => '2', 'confirmed' => null, 'confirm' => '1']);
+        $this->assertSame($before, $this->storedScores());
+    }
+
+    public function testRemoveRefusesGetEvenWithConfirmation(): void
+    {
+        $before = $this->storedScores();
+        $this->remove(['game_slug' => 'arcade', 'user_id' => '2', 'confirm' => '1'], 'GET');
+        $this->assertSame($before, $this->storedScores());
+    }
+
+    public function testBoardResetRefusesAWrongPhrase(): void
+    {
+        $before = $this->storedScores();
+        foreach ([null, 'Reset', 'delete'] as $phrase) {
+            $this->remove(['game_slug' => 'arcade', 'user_id' => '', 'confirmation' => $phrase, 'confirm' => '1']);
+            $this->assertSame($before, $this->storedScores());
+        }
+    }
+
+    public function testConfirmationShowsTheTargetAndCountsTheScoresInScope(): void
+    {
+        $before = $this->storedScores();
+        foreach (['2' => ['Amy', 4], '' => ['everyone', 3]] as $player => [$name, $count]) {
+            $this->request(['REQUEST_METHOD' => 'GET', 'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest'],
+                ['game_slug' => 'arcade', 'user_id' => (string) $player], []);
+            $response = $this->createMock(Response::class);
+            $response->expects($this->once())->method('html')->with($this->callback(function (string $html) use ($name, $count): bool {
+                $this->assertStringContainsString('Arcade', $html);
+                $this->assertStringContainsString($name, $html);
+                $this->assertStringContainsString("$count scores", $html);
+                $this->assertMatchesRegularExpression('/<form method="post" action="[^"]*action=remove/', $html);
+                $this->assertMatchesRegularExpression('/name="csrf_token" value="[0-9a-f]+"/', $html);
+                $this->assertStringContainsString('name="confirmed" value="1"', $html);
+                $this->assertSame($name === 'everyone', str_contains($html, 'name="confirmation"'));
+                return true;
+            }));
+            $this->container['response'] = $response;
+            (new ModerationController($this->container))->confirmRemove();
+        }
+        $this->assertSame($before, $this->storedScores());
+    }
+
+    public function testGetSelectionOffersTheCoreConfirmationModalForTheChosenTarget(): void
+    {
+        $this->get(['game_slug' => 'arcade', 'user_id' => '2', 'select_target' => '1']);
+        $response = $this->createMock(Response::class);
+        $response->expects($this->once())->method('html')->with($this->callback(function (string $html): bool {
+            $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+            $link = $document->querySelector('[data-tone="danger"] a.js-modal-confirm');
+            $this->assertNotNull($link);
+            parse_str(parse_url($link->getAttribute('href'), PHP_URL_QUERY), $query);
+            $this->assertSame('confirmRemove', $query['action']);
+            $this->assertSame('arcade', $query['game_slug']);
+            $this->assertSame('2', $query['user_id']);
+            $this->assertArrayNotHasKey('select_target', $query);
+            return true;
+        }));
+        $this->container['response'] = $response;
+        (new ModerationController($this->container))->confirmRemove();
     }
 
     /**
