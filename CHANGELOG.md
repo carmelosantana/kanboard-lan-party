@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.5.0] — 2026-11-30
+## 0.5.0 — 2026-11-30
 
 - The launcher and the game page use Harbor's media kit when Harbor 2.1.0 or later is installed, and follow your
   theme (light, dark or auto, and Compact density); only the hero stays dark. The game library rows, cards and hero
@@ -9,6 +9,7 @@
   so pages fit a phone; core's theme styles the rest, and callouts carry core's alert classes.
 - The play overlay is a kit stage with a floating bar and core buttons; `lanparty.css` keeps only its geometry.
   Left and Right still move between the cards of a row.
+- Leaderboard filters use the kit's segmented controls.
 - `plugin.json` recommends Harbor 2.3.0. The bundled games keep `lanparty-sdk.js?v=0.4.0`, and
   third-party games can continue using the same SDK and game endpoints.
 - The moderation page uses the Harbor settings kit for event management and score removal. Score removal

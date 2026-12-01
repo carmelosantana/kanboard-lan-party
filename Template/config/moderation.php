@@ -43,14 +43,15 @@
                         <label for="lp-event-title"><?= t('Title') ?></label>
                         <p class="form-help" data-part="desc" id="lp-event-title-desc"><?= t('Enter an event title of up to 60 characters.') ?></p>
                         <div data-part="control">
-                            <input type="text" id="lp-event-title" name="title" value="<?= $this->text->e($editEvent['title'] ?? '') ?>" aria-describedby="lp-event-title-desc" required>
+                            <input data-slot="control" type="text" id="lp-event-title" name="title" value="<?= $this->text->e($editEvent['title'] ?? '') ?>" aria-describedby="lp-event-title-desc" required>
+                            <p data-part="error" hidden></p>
                         </div>
                     </div>
                     <div data-slot="setting" data-width="md">
                         <label for="lp-event-game"><?= t('Game') ?></label>
                         <p class="form-help" data-part="desc" id="lp-event-game-desc"><?= t('Choose which games the event covers.') ?></p>
                         <div data-part="control">
-                            <select id="lp-event-game" name="game_slug" aria-describedby="lp-event-game-desc">
+                            <select data-slot="control" id="lp-event-game" name="game_slug" aria-describedby="lp-event-game-desc">
                                 <option value=""><?= t('All games') ?></option>
                                 <?php if ($eventGame !== '' && ! isset($games[$eventGame])): ?>
                                     <option value="<?= $this->text->e($eventGame) ?>" selected><?= $this->text->e($eventGame) ?></option>
@@ -65,14 +66,16 @@
                         <label for="lp-event-start"><?= t('Start time') ?></label>
                         <p class="form-help" data-part="desc" id="lp-event-start-desc"><?= $timeDescription ?></p>
                         <div data-part="control">
-                            <input type="datetime-local" id="lp-event-start" name="starts_at" step="1" value="<?= $editEvent === null ? '' : $localTime($editEvent['starts_at'], 'Y-m-d\TH:i:s') ?>" aria-describedby="lp-event-start-desc" required>
+                            <input data-slot="control" type="datetime-local" id="lp-event-start" name="starts_at" step="1" value="<?= $editEvent === null ? '' : $localTime($editEvent['starts_at'], 'Y-m-d\TH:i:s') ?>" aria-describedby="lp-event-start-desc" required>
+                            <p data-part="error" hidden></p>
                         </div>
                     </div>
                     <div data-slot="setting" data-width="md">
                         <label for="lp-event-end"><?= t('End time') ?></label>
                         <p class="form-help" data-part="desc" id="lp-event-end-desc"><?= $timeDescription ?></p>
                         <div data-part="control">
-                            <input type="datetime-local" id="lp-event-end" name="ends_at" step="1" value="<?= $editEvent === null ? '' : $localTime($editEvent['ends_at'], 'Y-m-d\TH:i:s') ?>" aria-describedby="lp-event-end-desc" required>
+                            <input data-slot="control" type="datetime-local" id="lp-event-end" name="ends_at" step="1" value="<?= $editEvent === null ? '' : $localTime($editEvent['ends_at'], 'Y-m-d\TH:i:s') ?>" aria-describedby="lp-event-end-desc" required>
+                            <p data-part="error" hidden></p>
                         </div>
                     </div>
                     <div class="form-actions">
@@ -101,18 +104,19 @@
                         <label for="lp-mod-game"><?= t('Game') ?></label>
                         <p class="form-help" data-part="desc" id="lp-mod-game-desc"><?= t('Only games that keep scores are listed.') ?></p>
                         <div data-part="control">
-                            <select id="lp-mod-game" name="game_slug" aria-describedby="lp-mod-game-desc" required>
+                            <select data-slot="control" id="lp-mod-game" name="game_slug" aria-describedby="lp-mod-game-desc" required>
                                 <?php foreach ($games as $slug => $title): ?>
                                     <option value="<?= $this->text->e($slug) ?>"<?= ($selection['game_slug'] ?? null) === $slug ? ' selected' : '' ?>><?= $this->text->e($title) ?></option>
                                 <?php endforeach ?>
                             </select>
+                            <p data-part="error" hidden></p>
                         </div>
                     </div>
                     <div data-slot="setting" data-width="md">
                         <label for="lp-mod-user"><?= t('Player') ?></label>
                         <p class="form-help" data-part="desc" id="lp-mod-user-desc"><?= t('Leave empty to reset this season\'s board.') ?></p>
                         <div data-part="control">
-                            <select id="lp-mod-user" name="user_id" aria-describedby="lp-mod-user-desc">
+                            <select data-slot="control" id="lp-mod-user" name="user_id" aria-describedby="lp-mod-user-desc">
                                 <option value=""><?= t('Reset this season\'s board') ?></option>
                                 <?php foreach ($players as $id => $name): ?>
                                     <option value="<?= (int) $id ?>"<?= ($selection['user_id'] ?? null) === (int) $id ? ' selected' : '' ?>><?= $this->text->e($name) ?></option>

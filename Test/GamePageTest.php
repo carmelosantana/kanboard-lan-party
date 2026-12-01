@@ -153,6 +153,8 @@ class GamePageTest extends Base
         $this->assertMatchesRegularExpression('/data-slot="media-hero-body">.*?<h2>Arcade<\/h2>.*?<button type="button" class="btn btn-blue lp-play"/s', $html);
         $this->assertMatchesRegularExpression('/<p><small>Code licence: MIT · Content licence: CC-BY-4.0<\/small><\/p>/', $html);
         $this->assertMatchesRegularExpression('/<section>\s*<h3>Leaderboard<\/h3>\s*<form method="get"/', $html);
+        $filters = $this->dom($html)->query('//div[@data-slot="toolbar"]/div[@data-slot="toolbar-filters"]/nav[@data-slot="segmented"]/a[@aria-current="page"]');
+        $this->assertSame(3, $filters->length);
         $this->assertDoesNotMatchRegularExpression('/class="lp-(?!launcher|play)/', $html);
     }
 

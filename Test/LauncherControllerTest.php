@@ -271,7 +271,7 @@ class LauncherControllerTest extends Base
         $this->assertSame(1, $this->container['db']->table('lanparty_runs')->eq('token_hash', hash('sha256', $second))->count());
     }
 
-    // D5. Kills: dropping period links, displaying both tables, or adding tabs for a game without scored modes.
+    // D5. Kills: dropping period links, displaying both tables, or adding filters for an unscored game.
     public function testGamePageLeaderboard(): void
     {
         $game = $this->container['gameRegistry']->get('arcade');
@@ -280,8 +280,9 @@ class LauncherControllerTest extends Base
         $this->assertMatchesRegularExpression('/<a [^>]*period=all[^>]*aria-current="page"[^>]*>All time<\/a>/', $html);
         $this->assertMatchesRegularExpression('/<a [^>]*period=week[^>]*>This week<\/a>/', $html);
         $this->assertSame(1, substr_count($html, '<td data-col="score">640</td>'));
-        $this->assertStringNotContainsString('aria-label="Mode"', $html);
-        $this->assertStringNotContainsString('data-col="score"', $this->render('game', ['slug' => 'saltroad']));
+        $unscored = $this->render('game', ['slug' => 'saltroad']);
+        $this->assertStringNotContainsString('data-slot="segmented"', $unscored);
+        $this->assertStringNotContainsString('data-col="score"', $unscored);
     }
 
     // D5. Kills: raising the ten-player cap or using the requested limit to set it.
@@ -324,11 +325,32 @@ class LauncherControllerTest extends Base
             $this->assertStringNotContainsString('<td data-col="score">'.$score.'</td>', $html);
         }
         $this->assertMatchesRegularExpression('/<form [^>]*method="get"[^>]*>.*?<select [^>]*name="season"[^>]*>.*?<option value="current">.*?<option value="archived" selected>.*?<button [^>]*type="submit"/s', $html);
-        $this->assertMatchesRegularExpression('/<a [^>]*season=archived&amp;mode=hard&amp;list=bots&amp;period=week[^>]*aria-current="page"[^>]*>Bots<\/a>/', $html);
-        $this->assertMatchesRegularExpression('/<a [^>]*mode=hard&amp;list=humans&amp;period=week[^>]*>Humans<\/a>/', $html);
-        $this->assertMatchesRegularExpression('/<a [^>]*mode=classic[^>]*>Classic<\/a>/', $html);
-        $this->assertMatchesRegularExpression('/<a [^>]*mode=hard[^>]*aria-current="page"[^>]*>Hard<\/a>/', $html);
-        $this->assertMatchesRegularExpression('/<a [^>]*period=week[^>]*aria-current="page"[^>]*>This week<\/a>/', $html);
+        $document = \Dom\HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $groups = $document->querySelectorAll('div[data-slot="toolbar"] > div[data-slot="toolbar-filters"] > nav[data-slot="segmented"]');
+        $this->assertCount(3, $groups, 'The toolbar must contain three segmented navigation groups.');
+        $current = ['controller' => 'LauncherController', 'action' => 'game', 'plugin' => 'LanParty',
+            'slug' => 'arcade', 'season' => 'archived', 'mode' => 'hard', 'list' => 'bots', 'period' => 'week'];
+        foreach ([
+            ['Leaderboard mode', 'mode', ['classic' => 'Classic', 'hard' => 'Hard']],
+            ['List', 'list', ['humans' => 'Humans', 'bots' => 'Bots']],
+            ['Period', 'period', ['all' => 'All time', 'week' => 'This week']],
+        ] as $index => [$label, $key, $choices]) {
+            $group = $groups->item($index);
+            $this->assertSame($label, $group->getAttribute('aria-label'));
+            $this->assertCount(0, $group->querySelectorAll('button'));
+            $this->assertCount(1, $group->querySelectorAll('[aria-current="page"]'));
+            $links = $group->querySelectorAll('a[href]');
+            $this->assertCount(count($choices), $links);
+            foreach ($links as $link) {
+                parse_str(parse_url($link->getAttribute('href'), PHP_URL_QUERY), $params);
+                $value = $params[$key];
+                $this->assertEquals(array_replace($current, [$key => $value]), $params);
+                $this->assertSame($choices[$value], trim($link->textContent));
+                $this->assertSame($value === $current[$key], $link->getAttribute('aria-current') === 'page');
+                unset($choices[$value]);
+            }
+            $this->assertSame([], $choices);
+        }
         foreach (['controller' => 'LauncherController', 'action' => 'game', 'plugin' => 'LanParty',
             'slug' => 'arcade', 'mode' => 'hard', 'list' => 'bots', 'period' => 'week'] as $name => $value) {
             $this->assertMatchesRegularExpression('/<input type="hidden" name="'.$name.'"[^>]*value="'.$value.'"/', $html);

@@ -43,16 +43,18 @@
                 </select>
                 <button type="submit" class="btn"><?= t('Apply') ?></button>
             </form>
-            <?php foreach ($board['tabs'] as $key => $tab): ?>
-                <?php if (count($tab['choices']) > 1): ?>
-                    <nav aria-label="<?= $this->text->e($tab['label']) ?>">
-                        <?php foreach ($tab['choices'] as $value => $label): ?>
-                            <?php $query = http_build_query(array_replace($board['params'], [$key => $value])); ?>
-                            <a href="<?= $this->text->e($board['path'].'?'.$query) ?>"<?= $value === $board['selected'][$key] ? ' aria-current="page"' : '' ?>><?= $this->text->e($label) ?></a>
-                        <?php endforeach ?>
-                    </nav>
-                <?php endif ?>
-            <?php endforeach ?>
+            <div data-slot="toolbar">
+                <div data-slot="toolbar-filters">
+                    <?php foreach (['mode' => t('Leaderboard mode'), 'list' => t('List'), 'period' => t('Period')] as $key => $name): ?>
+                        <nav data-slot="segmented" aria-label="<?= $name ?>">
+                            <?php foreach ($board['tabs'][$key]['choices'] ?: ['' => e('Default')] as $value => $label): ?>
+                                <?php $query = http_build_query(array_replace($board['params'], [$key => $value])); ?>
+                                <a href="<?= $this->text->e($board['path'].'?'.$query) ?>"<?= $value === $board['selected'][$key] ? ' aria-current="page"' : '' ?>><?= $this->text->e($label) ?></a>
+                            <?php endforeach ?>
+                        </nav>
+                    <?php endforeach ?>
+                </div>
+            </div>
             <?php if ($board['rows'] === []): ?>
                 <?= $this->lanpartyKit->empty(t('No scores yet'), '') ?>
             <?php else: ?>

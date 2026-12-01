@@ -64,7 +64,9 @@ class SettingsContractTest extends Base
         $this->assertNotNull($eventForm->querySelector('select option[value="unlisted"][selected]'));
         $this->assertCount(2, $eventForm->querySelectorAll('input[type="datetime-local"]'));
         $this->assertSame(2, substr_count($eventForm->textContent, 'Times are in America/New_York.'));
-        $this->assertSame('Save event', trim($eventForm->querySelector('button[type="submit"]')->textContent));
+        $submit = $eventForm->querySelector('.form-actions > button[type="submit"].btn.btn-blue');
+        $this->assertNotNull($submit);
+        $this->assertSame('Save event', trim($submit->textContent));
         $this->assertSame('Cancel', trim($eventForm->querySelector('a')->textContent));
 
         $danger = $sections->item(1);
@@ -81,6 +83,12 @@ class SettingsContractTest extends Base
             $this->assertNotNull($label);
             $control = $row->querySelector('[data-part="control"] [id="'.$label->getAttribute('for').'"]');
             $this->assertNotNull($control);
+            $this->assertSame('control', $control->getAttribute('data-slot'), $control->id);
+            if ($control->hasAttribute('required')) {
+                $error = $control->parentElement->querySelector('p[data-part="error"][hidden]');
+                $this->assertNotNull($error, $control->id);
+                $this->assertSame('', $error->textContent, $control->id);
+            }
         }
     }
 
