@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — unreleased
+## 0.4.0 — 2026-12-01
 
 - LAN Party hosts local scores for iframe and launch-out games, with separate Humans and Bots
   lists per game, mode and season. Existing scores migrate into season `1`.
