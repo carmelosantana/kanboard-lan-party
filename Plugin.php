@@ -48,6 +48,14 @@ class Plugin extends Base
         $this->route->addRoute('lanparty/scores', 'ScoresController', 'index', 'LanParty');
         $this->hook->on('template:header:dropdown', ['template' => 'LanParty:header/dropdown']);
         $this->hook->on('template:dashboard:sidebar', ['template' => 'LanParty:dashboard/sidebar']);
+        // Harbor's launcher and command palette list the arcade from this entry.
+        $this->hook->on('kit:apps', static fn (): array => [[
+            'id' => 'lanparty.launcher',
+            'label' => t('LAN Party'),
+            'icon' => 'gamepad',
+            'route' => ['LauncherController', 'index', 'plugin' => 'LanParty'],
+            'keywords' => ['games', 'arcade', 'play', 'high scores', 'leaderboard'],
+        ]]);
 
         // JSON endpoints for the game bridge (frozen paths).
         $this->route->addRoute('lanparty/score', 'ScoreController', 'submit', 'LanParty');
@@ -68,7 +76,7 @@ class Plugin extends Base
     public function getPluginName(): string        { return 'LanParty'; }
     public function getPluginDescription(): string { return t('A game launcher with leaderboards and challenges for your team.'); }
     public function getPluginAuthor(): string      { return 'Carmelo Santana'; }
-    public function getPluginVersion(): string     { return '0.5.0'; }
+    public function getPluginVersion(): string     { return '0.6.0'; }
     public function getPluginHomepage(): string    { return 'https://github.com/carmelosantana/kanboard-lan-party'; }
     public function getCompatibleVersion(): string { return '>=1.2.47'; }
 }
