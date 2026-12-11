@@ -3,14 +3,15 @@
         <?= $this->lanpartyKit->empty(t('No scored games installed'), '') ?>
     <?php endif ?>
     <?php foreach ($boards as ['game' => $game, 'rows' => $rows]): ?>
-        <p>
+        <h3>
             <?= $this->url->link($this->text->e($game['title']), 'LauncherController', 'game', ['plugin' => 'LanParty', 'slug' => $game['slug']]) ?>
             <?php if (count($game['scoring']['modes']) > 1): ?>
                 <small>· <?= $this->text->e($game['scoring']['modes'][0]['label']) ?></small>
             <?php endif ?>
-        </p>
+        </h3>
         <?php if ($rows === []): ?>
-            <?= $this->lanpartyKit->empty(t('No scores yet'), '') ?>
+            <?php // One quiet line per empty board: a full empty state under every game buried the boards that have scores. ?>
+            <p class="form-help margin-bottom"><?= t('No scores yet') ?></p>
         <?php else: ?>
             <table>
                 <caption><?= $this->text->e($game['scoring']['unit']) ?></caption>
@@ -26,6 +27,9 @@
     <?php endforeach ?>
 <?php }; ?>
 <div class="lp-launcher">
+    <nav class="margin-bottom">
+        <?= $this->url->icon('arrow-left', t('LAN Party'), 'LauncherController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
+    </nav>
     <section>
         <h2><?= t('Current season') ?></h2>
         <?php $renderBoards($boards); ?>

@@ -1,5 +1,5 @@
 <div class="lp-launcher">
-    <nav>
+    <nav class="margin-bottom">
         <?= $this->url->link(t('Scores'), 'ScoresController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
     </nav>
 <?php if ($hero === null): ?>

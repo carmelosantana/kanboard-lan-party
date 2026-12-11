@@ -53,7 +53,8 @@ class LanPartyAssetsTest extends Base
         $requested = [];
         $router = $this->container['router'];
         $this->container['hook']->merge('kit:modules', $requested, [$router->getController(), $router->getPlugin() ?: null]);
-        return array_values(array_diff($requested, ['phone']));
+        // Harbor loads its phone and shell modules on every signed-in page.
+        return array_values(array_diff($requested, ['phone', 'shell']));
     }
 
     private static function stripComments(string $css): string

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 — 2026-12-11
+
+- List LAN Party in Harbor's app launcher.
+- The scores page has a back link and quieter empty text.
+
 ## 0.5.0 — 2026-12-01
 
 - The launcher and the game page use Harbor's media kit when Harbor 2.1.0 or later is installed, and follow your
