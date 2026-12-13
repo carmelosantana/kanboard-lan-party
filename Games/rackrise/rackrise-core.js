@@ -104,7 +104,9 @@
 
   function rackPower(state, bay, outage) {
     if (!outage) return { down: false, carried: false };
-    const carried = state.t - outage.t0 < (outage.cover[bay] || 0);
+    const cover = outage.cover[bay] || 0;
+    // The outage starts after its first tick has settled.
+    const carried = cover > 0 && state.t - outage.t0 <= cover;
     return { down: !carried, carried };
   }
 
@@ -355,7 +357,7 @@
     const response = responses(state, incidentId).find(({ id }) => id === responseId);
     if (!response) return refused('gone');
     const price = cents(response.price);
-    if (state.cash < price) return refused('cash');
+    if (price > 0 && state.cash < price) return refused('cash');
     state.cash -= price;
     state.stats.spent += price;
     state.stats.answered++;
@@ -407,7 +409,7 @@
     return state.bays.map((bay) => {
       if (bay?.kind !== 'rack') return 0;
       const kwh = bay.units.reduce((sum, { part }) => sum + (PARTS[part].kwh || 0), 0);
-      if (kwh && owns(state, 'generator')) return duration + 1;
+      if (kwh && owns(state, 'generator')) return duration;
       return Math.floor(kwh / Math.max(0.1, rackLimits(bay.units).watts / 1000));
     });
   }
