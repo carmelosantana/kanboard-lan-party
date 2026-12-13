@@ -200,10 +200,10 @@
     return { ok: true };
   }
 
-  function standingNeeds(state, standing) {
+  function standingNeeds(state, standing, revenue = state.lastDay) {
     const requirement = STANDINGS[standing];
     const needs = [
-      { label: '$' + requirement.revenue + ' server revenue in a day', met: state.lastDay >= cents(requirement.revenue) },
+      { label: '$' + requirement.revenue + ' server revenue in a day', met: revenue >= cents(requirement.revenue) },
       { label: requirement.rep + ' reputation', met: state.rep >= requirement.rep },
     ];
     const racks = state.bays.filter((bay) => bay?.kind === 'rack');
@@ -278,6 +278,9 @@
     const traffic = hasIncident('ddos') ? (firewall ? 0.9 : 0.4) : 1;
     let revenue = 0;
     let portCost = 0;
+    let servers = 0;
+    let online = 0;
+    const latchChanges = [];
     for (const rack of racks) {
       rack.inlet = supply + 0.35 * rack.gapU * (rack.kw / 5) * containment;
       const patch = rack.units.some(({ unit }) => unit.part === 'patch1u');
@@ -288,10 +291,16 @@
         const temp = why ? rack.inlet : rack.inlet + 3 * unit.u / RULES.rackU + part.watts / part.u / 100 +
           (fan ? 6 : 0);
         const status = why ? 'off' : temp >= 35 ? 'throttled' : 'ok';
-        if (!why && isServer(unit)) {
-          const drive = state.incidents.some(({ type, unit: target }) => type === 'drive' && target === unit.id);
-          revenue += part.revenue / 24 * site.price * (0.6 + 0.4 * state.rep / 100) *
-            (status === 'throttled' ? 0.5 : 1) * (drive ? 0.8 : 1) * traffic;
+        const server = isServer(unit);
+        if (unit.hot ? rack.inlet < 30 : server && temp >= 42) latchChanges.push(unit);
+        if (server) {
+          servers++;
+          if (!why) {
+            online++;
+            const drive = state.incidents.some(({ type, unit: target }) => type === 'drive' && target === unit.id);
+            revenue += part.revenue / 24 * site.price * (0.6 + 0.4 * state.rep / 100) *
+              (status === 'throttled' ? 0.5 : 1) * (drive ? 0.8 : 1) * traffic;
+          }
         }
         return { id: unit.id, temp, status, why };
       });
@@ -307,12 +316,12 @@
     const cost = lines.power + lines.rent + lines.ports + lines.upgrades;
     return {
       ambient, supply, cooling, heat, cageKw, cageNameplateKw: nameplateWatts / 1000,
-      feedKw: feedKw(state), revenue, cost, lines, racks, coolers,
+      feedKw: feedKw(state), revenue, cost, lines, racks, coolers, servers, online, latchChanges,
     };
   }
 
   function metrics(state) {
-    const { revenue, cost, lines, ...conditions } = deriveHour(state);
+    const { revenue, cost, lines, servers, online, latchChanges, ...conditions } = deriveHour(state);
     const standing = state.standing + 1;
     return {
       ...conditions,
@@ -323,7 +332,73 @@
     };
   }
 
-  const core = { newGame, canPlace, place, lowestFreeU, sell, addBay, buyUpgrade, metrics };
+  function changeRep(state, amount) {
+    state.rep = Math.max(0, Math.min(100, state.rep + amount));
+  }
+
+  function closeDay(state) {
+    const revenue = state.day.revenue;
+    state.stats.peakDay = Math.max(state.stats.peakDay, Math.floor(revenue / 100));
+    let next = state.standing + 1;
+    while (Object.hasOwn(STANDINGS, next) && standingNeeds(state, next, revenue).every(({ met }) => met)) {
+      state.standing = next++;
+    }
+    state.lastDay = revenue;
+    state.day = { revenue: 0, cost: 0 };
+  }
+
+  function tick(state, { away = false } = {}) {
+    if (state.over) return state;
+    const hour = deriveHour(state);
+
+    // Settle the hour using the conditions before any latch changes.
+    for (const unit of hour.latchChanges) {
+      unit.hot = !unit.hot;
+      if (unit.hot) changeRep(state, -2);
+    }
+    const revenue = cents(away && !owns(state, 'hands') ? hour.revenue / 2 : hour.revenue);
+    const cost = cents(hour.cost);
+    state.cash += revenue - cost;
+    state.day.revenue += revenue;
+    state.day.cost += cost;
+    state.stats.earned += revenue;
+    state.stats.spent += cost;
+
+    if (hour.servers) {
+      changeRep(state, hour.online === hour.servers ? 0.02 : -2 * (1 - hour.online / hour.servers));
+    }
+
+    state.t++;
+    if (state.t % 24 === 0) closeDay(state);
+
+    state.lowTicks = state.cash < -cents(BUDGETS[state.budget].credit) ? state.lowTicks + 1 : 0;
+    if (state.lowTicks >= 72) state.over = 'repossessed';
+    return state;
+  }
+
+  function advance(state, ticks, options) {
+    const { earned, spent } = state.stats;
+    let ran = 0;
+    for (; ran < ticks && !state.over; ran++) tick(state, options);
+    return {
+      ticks: ran,
+      revenue: (state.stats.earned - earned) / 100,
+      cost: (state.stats.spent - spent) / 100,
+      incidents: [],
+      standing: state.standing,
+    };
+  }
+
+  function awayTicks(elapsedMs) {
+    if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
+    return Math.min(Math.floor(elapsedMs / RULES.tickMs), RULES.awayCap);
+  }
+
+  function score(state) {
+    return Math.min(state.stats.peakDay, RULES.scoreMax);
+  }
+
+  const core = { newGame, tick, advance, awayTicks, score, canPlace, place, lowestFreeU, sell, addBay, buyUpgrade, metrics };
   if (commonJS) {
     module.exports = core;
   } else {
