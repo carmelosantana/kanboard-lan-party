@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Rackrise's sound player. Off until the player turns it on. The frame the game runs in cannot fetch, so every
-// sound is a plain Audio element: no Web Audio graph. The Audio factory is passed in, so this runs under node:test.
+// Rackrise's sound player. Off until the player turns it on. Every sound is a plain Audio element, which streams
+// its file and needs no Web Audio graph. The Audio factory is passed in, so this runs under node:test.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) { module.exports = factory(); }
   else { root.RackriseSound = factory(); }

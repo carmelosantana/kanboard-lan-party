@@ -36,7 +36,8 @@ class SaveModel extends Base
 
     public function load(int $userId, string $slug): ?string
     {
-        return $this->loadRow($userId, $slug)['data'] ?? null;
+        $data = $this->loadRow($userId, $slug)['data'] ?? null;
+        return $data === null ? null : (string) $data;
     }
 
     public function loadRow(int $userId, string $slug): ?array
