@@ -268,3 +268,267 @@ test('metrics raises supply when heat exceeds derated cooling', () => {
   closeTo(cooled.cageKw, 11.25);
   assert.equal(cooled.supply, 18);
 });
+
+const quietTick = (state) => core.tick(state, { quiet: true });
+
+// Kills shifting the daily or seasonal phase and settling power at the next hour.
+test('tick settles the ambient temperature of the current hour', () => {
+  const state = core.newGame({ ...options, site: 'harbor' });
+  rack(state, 0, ['switch1u', 1], ['node1u', 2]);
+  for (const [t, ambient] of [[3, 13], [9, 17], [15, 21], [90 * 24 + 15, 30], [270 * 24 + 3, 4]]) {
+    state.t = t;
+    closeTo(core.metrics(state).ambient, ambient);
+  }
+  state.t = 9;
+  assert.equal(quietTick(state), state);
+  assert.equal(state.day.cost, 998);
+  assert.equal(state.t, 10);
+});
+
+// Kills ignoring the site price or the reputation multiplier, and changing reputation before revenue.
+test('tick credits one node in integer cents at every site and both reputation levels', () => {
+  for (const [site, at60, at100] of [
+    ['fjord', 446, 531], ['harbor', 656, 781], ['mesa', 525, 625], ['prairie', 499, 594],
+  ]) {
+    for (const [rep, expected] of [[60, at60], [100, at100]]) {
+      const state = core.newGame({ ...options, site });
+      state.rep = rep;
+      rack(state, 0, ['switch1u', 1], ['node1u', 2]);
+      quietTick(state);
+      assert.equal(state.day.revenue, expected, site);
+      assert.equal(state.stats.earned, expected, site);
+    }
+  }
+  const state = core.newGame({ ...options, site: 'harbor' });
+  state.rep = 99.99;
+  rack(state, 0, ['switch1u', 1], ['blade10u', 2], ['pdu1u', 12]);
+  quietTick(state);
+  assert.equal(state.day.revenue, 38540);
+  assert.equal(state.rep, 100);
+});
+
+// Kills rounding per day, updating the peak mid-day, and closing a day a tick early or late.
+test('rollovers at ticks 24 and 48 record the completed day and preserve the peak', () => {
+  const state = core.newGame({ ...options, site: 'harbor' });
+  state.rep = 100;
+  rack(state, 0, ['switch1u', 1], ['store2u', 2], ['dense2u', 4]);
+  quietTick(state);
+  assert.equal(state.t, 1);
+  assert.equal(state.day.revenue, 5521);
+  assert.equal(state.stats.peakDay, 0);
+  for (let i = 1; i < 23; i++) quietTick(state);
+  assert.equal(state.t, 23);
+  assert.equal(state.day.revenue, 126983);
+  assert.equal(state.stats.peakDay, 0);
+  assert.equal(state.lastDay, 0);
+  quietTick(state);
+  assert.equal(state.t, 24);
+  assert.equal(state.stats.earned, 132504);
+  assert.equal(state.lastDay, 132504);
+  assert.equal(state.stats.peakDay, 1325);
+  assert.deepEqual(state.day, { revenue: 0, cost: 0 });
+
+  state.bays[0].units.length = 0;
+  for (let i = 0; i < 23; i++) quietTick(state);
+  assert.equal(state.t, 47);
+  assert.equal(state.lastDay, 132504);
+  quietTick(state);
+  assert.equal(state.t, 48);
+  assert.equal(state.lastDay, 0);
+  assert.equal(state.stats.peakDay, 1325);
+  assert.deepEqual(state.day, { revenue: 0, cost: 0 });
+});
+
+// Kills using a strict comparison at 35 °C, missing the throttling discount, or rounding per server.
+test('a GPU at exactly 35 °C earns half its normal revenue', () => {
+  const state = core.newGame({ ...options, site: 'fjord' });
+  state.rep = 62;
+  rack(state, 0, ['switch1u', 1], ['store2u', 2], ['dense2u', 4], ['pdu1u', 6], ['gpu4u', 35]);
+  for (let u = 7; u <= 14; u++) rack(state, 0, ['blank1u', u]);
+  const gpu = core.metrics(state).racks[0].units.at(-1);
+  assert.equal(gpu.temp, 35);
+  assert.equal(gpu.status, 'throttled');
+  quietTick(state);
+  assert.equal(state.day.revenue, 7538);
+  assert.equal(state.bays[0].units[4].hot, false);
+});
+
+// Kills ignoring exactly 42 °C, settling with the new latch or reputation, and charging the latch penalty twice.
+test('the 42 °C latch cuts service on the next tick and releases for the tick after a cool inlet', () => {
+  const state = core.newGame({ ...options, site: 'fjord' });
+  state.rep = 100;
+  rack(state, 0, ['switch1u', 1], ['blade10u', 2], ['node1u', 12], ['kvm1u', 13], ['kvm1u', 14], ['gpu4u', 35]);
+  const gpu = state.bays[0].units.at(-1);
+  rack(state, 0, ['pdu1u', 39], ['pdu1u', 40]);
+  state.upgrades.push('feed2');
+  assert.equal(core.metrics(state).racks[0].units[5].temp, 42);
+  quietTick(state);
+  assert.equal(gpu.hot, true);
+  assert.equal(state.day.revenue, 18505);
+  closeTo(state.rep, 98.02);
+
+  // Dust and extra heat keep the inlet over the release threshold for this tick.
+  state.incidents.push({ type: 'dust' });
+  rack(state, 1, ['switch1u', 1], ['blade10u', 2], ['pdu1u', 12]);
+  assert.ok(core.metrics(state).racks[0].inlet >= 30);
+  quietTick(state);
+  assert.equal(gpu.hot, true);
+  closeTo(state.rep, 97.52);
+
+  state.incidents.length = 0;
+  state.bays[1] = null;
+  const before = state.day.revenue;
+  assert.ok(core.metrics(state).racks[0].inlet < 30);
+  quietTick(state);
+  assert.equal(gpu.hot, false);
+  assert.equal(state.day.revenue - before, 26474);
+  assert.equal(core.metrics(state).racks[0].units[5].status, 'throttled');
+});
+
+// Kills changing the cost line order, billing null bays, ignoring patch discounts or fees, and rounding each line.
+test('power, filled bay rent, ports and upgrade fees are charged in one rounded sum', () => {
+  const state = game();
+  state.t = 9;
+  state.upgrades.push('hands', 'generator', 'noc', 'cage4');
+  state.bays.push(null, null);
+  rack(state, 0, ['switch1u', 1], ['node1u', 2]);
+  const before = state.cash;
+  for (const [rent, ports, expected] of [[60, 4, 2181], [60, 2, 2173], [120, 2, 2423]]) {
+    const { lines } = core.metrics(state);
+    assert.deepEqual(Object.keys(lines), ['power', 'rent', 'ports', 'upgrades']);
+    closeTo(lines.power, 59.535);
+    closeTo(lines.rent, rent);
+    closeTo(lines.ports, ports);
+    closeTo(lines.upgrades, 400);
+    const spent = state.stats.spent;
+    quietTick(state);
+    assert.equal(state.stats.spent - spent, expected);
+    if (ports === 4) rack(state, 0, ['patch1u', 3]);
+    if (rent === 60 && ports === 2) rack(state, 2);
+    state.t = 9;
+  }
+  assert.equal(state.day.cost, 6777);
+  assert.equal(state.cash, before + state.day.revenue - state.day.cost);
+});
+
+// Kills rewarding an empty rack, using a flat outage penalty, or omitting either reputation clamp.
+test('reputation follows the online fraction and remains in the range 0–100', () => {
+  const state = game();
+  quietTick(state);
+  assert.equal(state.rep, 60);
+  rack(state, 0, ['switch1u', 1], ['node1u', 2], ['node1u', 3], ['node1u', 4]);
+  quietTick(state);
+  closeTo(state.rep, 60.02);
+  state.incidents.push({ type: 'psu', unit: 3 }, { type: 'psu', unit: 4 });
+  quietTick(state);
+  closeTo(state.rep, 60.02 - 2 * (1 - 1 / 3));
+  state.rep = 0.5;
+  quietTick(state);
+  assert.equal(state.rep, 0);
+  state.rep = 99.99;
+  state.incidents.length = 0;
+  quietTick(state);
+  assert.equal(state.rep, 100);
+});
+
+// Kills checking yesterday's revenue or lifetime earnings, moving only one step, and demoting a standing.
+test('standing can rise multiple steps on a qualifying day and never drops', () => {
+  const state = game();
+  state.rep = 80;
+  rack(state, 0, ['switch1u', 1], ['node1u', 2], ['ups2u', 3], ['fw1u', 5]);
+  state.t = 22;
+  state.day.revenue = 799000;
+  quietTick(state);
+  assert.equal(state.standing, 1);
+  assert.equal(state.lastDay, 0);
+  quietTick(state);
+  assert.equal(state.lastDay, 800150);
+  assert.equal(state.standing, 3);
+  state.rep = 1;
+  state.t = 47;
+  quietTick(state);
+  assert.equal(state.standing, 3);
+
+  const weak = game();
+  weak.rep = 100;
+  weak.t = 23;
+  weak.lastDay = weak.stats.earned = 10000000;
+  quietTick(weak);
+  assert.equal(weak.standing, 1);
+  assert.equal(weak.lastDay, 0);
+});
+
+// Kills counting the exact credit boundary as low, ending one tick early or late, or continuing after repossession.
+test('72 consecutive ticks below credit end the game and advance reports only completed ticks', () => {
+  const state = game();
+  state.cash = -1000001;
+  quietTick(state);
+  assert.equal(state.lowTicks, 1);
+  state.cash = -999750;
+  quietTick(state);
+  assert.equal(state.cash, -1000000);
+  assert.equal(state.lowTicks, 0);
+  for (let i = 0; i < 71; i++) quietTick(state);
+  assert.equal(state.lowTicks, 71);
+  assert.equal(state.over, null);
+  assert.deepEqual(core.advance(state, 10, { quiet: true }), {
+    ticks: 1, revenue: 0, cost: 2.5, incidents: [], standing: 1,
+  });
+  assert.equal(state.lowTicks, 72);
+  assert.equal(state.t, 74);
+  assert.equal(state.over, 'repossessed');
+  const before = structuredClone(state);
+  assert.equal(quietTick(state), state);
+  assert.deepEqual(core.advance(state, 5, { quiet: true }), {
+    ticks: 0, revenue: 0, cost: 0, incidents: [], standing: 1,
+  });
+  for (const [action, args] of [
+    ['canPlace', [1, 1, 'missing']], ['place', [1, 1, 'missing']], ['sell', [0]],
+    ['addBay', [0, 'unknown']], ['buyUpgrade', ['unknown']],
+  ]) {
+    assert.deepEqual(core[action](state, ...args), refused('over'));
+  }
+  assert.deepEqual(state, before);
+});
+
+// Kills rounding elapsed time up, coercing non-numbers, accepting infinities, and an off-by-one away cap.
+test('awayTicks counts whole ticks from positive finite elapsed milliseconds', () => {
+  for (const value of [-1250, 0, NaN, Infinity, '1250', null, undefined, {}]) {
+    assert.equal(core.awayTicks(value), 0);
+  }
+  assert.equal(core.awayTicks(1249), 0);
+  assert.equal(core.awayTicks(1250), 1);
+  assert.equal(core.awayTicks(3599999), 2879);
+  assert.equal(core.awayTicks(3600000), 2880);
+  assert.equal(core.awayTicks(3601250), 2880);
+});
+
+// Kills returning cents, halving after hourly rounding, halving with hands, or applying it to costs.
+test('advance reports dollars and halves each away tick before rounding unless hands is owned', () => {
+  for (const [away, hands, revenue, cost] of [
+    [false, false, 15.62, 19.91], [true, false, 7.80, 19.91], [true, true, 15.62, 27.41],
+  ]) {
+    const state = core.newGame({ ...options, site: 'harbor' });
+    state.rep = 99.85;
+    state.t = 8;
+    rack(state, 0, ['switch1u', 1], ['node1u', 2]);
+    if (hands) state.upgrades.push('hands');
+    assert.deepEqual(core.advance(state, 2, { away, quiet: true }), {
+      ticks: 2, revenue, cost, incidents: [], standing: 1,
+    });
+    assert.equal(state.stats.earned, Math.round(revenue * 100));
+    assert.equal(state.stats.spent, Math.round(cost * 100));
+    assert.equal(state.t, 10);
+  }
+});
+
+// Kills using current revenue as the score, returning an uncapped peak, or modifying the peak when scoring.
+test('score reads the best whole-dollar day up to the score cap', () => {
+  const state = game();
+  state.day.revenue = 100000000;
+  state.stats.peakDay = 1325;
+  assert.equal(core.score(state), 1325);
+  state.stats.peakDay = catalog.RULES.scoreMax + 1;
+  assert.equal(core.score(state), 50000000);
+  assert.equal(state.stats.peakDay, 50000001);
+});

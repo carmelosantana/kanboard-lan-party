@@ -3,7 +3,7 @@
   'use strict';
 
   const commonJS = typeof module !== 'undefined' && module.exports;
-  const { PARTS, SITES, BUDGETS, UPGRADES, STANDINGS, THREATS, RULES } = commonJS
+  const { PARTS, SITES, BUDGETS, UPGRADES, STANDINGS, THREATS, INCIDENT_RULES, RULES } = commonJS
     ? require('./rackrise-catalog.js')
     : window.RackriseCatalog;
 
@@ -100,6 +100,8 @@
     return 0;
   }
 
+  const outageIn = (state) => state.incidents.find(({ type }) => type === 'outage');
+
   function rackPower(state, bay, outage) {
     if (!outage) return { down: false, carried: false };
     const carried = state.t - outage.t0 < (outage.cover[bay] || 0);
@@ -117,21 +119,14 @@
 
   function maybeStartCable(state, bay, placed) {
     const units = orderedUnits(state.bays[bay]);
-    const outage = state.incidents.find(({ type }) => type === 'outage');
-    const power = rackPower(state, bay, outage);
-    const servers = units.filter(isServer);
-    const target = servers.find((unit) => unit !== placed && !downReason(state, unit, power));
-    if (!target || state.incidents.length >= RULES.maxIncidents) return;
-    const answerable = state.incidents.filter(({ type, stage }) => THREATS[type].responses[stage]?.length);
-    if (answerable.length >= RULES.maxAnswerable) return;
-    const managers = units.filter((unit) => unit.part === 'cable1u').length;
-    const tidiness = Math.min(1, managers * 8 / servers.length);
-    const chance = THREATS.cable.placeChance * (1 - tidiness);
-    if (chance <= 0 || draw(state) >= chance) return;
-    state.incidents.push({
-      id: state.nextId++, type: 'cable', bay, unit: target.id,
-      t0: state.t, since: state.t, until: null, deadline: null, stage: 1, cover: null,
-    });
+    for (const unit of units) {
+      if (unit === placed || !isServer(unit)) continue;
+      const target = { bay, unit: unit.id };
+      const chance = incidentChance(state, 'cable', target);
+      if (!chance) continue;
+      if (draw(state) < chance) startIncident(state, 'cable', target);
+      return;
+    }
   }
 
   function place(state, bay, u, partId) {
@@ -194,16 +189,16 @@
     if (cageSize) {
       const added = cageSize - state.bays.length;
       state.bays.push(...Array(added).fill(null));
-      const outage = state.incidents.find(({ type }) => type === 'outage');
+      const outage = outageIn(state);
       if (outage) outage.cover.push(...Array(added).fill(0));
     }
     return { ok: true };
   }
 
-  function standingNeeds(state, standing) {
+  function standingNeeds(state, standing, revenue = state.lastDay) {
     const requirement = STANDINGS[standing];
     const needs = [
-      { label: '$' + requirement.revenue + ' server revenue in a day', met: state.lastDay >= cents(requirement.revenue) },
+      { label: '$' + requirement.revenue + ' server revenue in a day', met: revenue >= cents(requirement.revenue) },
       { label: requirement.rep + ' reputation', met: state.rep >= requirement.rep },
     ];
     const racks = state.bays.filter((bay) => bay?.kind === 'rack');
@@ -233,7 +228,7 @@
     const hour = state.t % 24;
     const ambient = site.mean + site.season * Math.sin(2 * Math.PI * day / 360) +
       site.dayAmp * Math.sin(2 * Math.PI * (hour - 9) / 24) + (hasIncident('heatwave') ? 9 : 0);
-    const outage = state.incidents.find(({ type }) => type === 'outage');
+    const outage = outageIn(state);
     const coolers = [];
     const racks = [];
     let heatWatts = 0;
@@ -278,20 +273,31 @@
     const traffic = hasIncident('ddos') ? (firewall ? 0.9 : 0.4) : 1;
     let revenue = 0;
     let portCost = 0;
+    let servers = 0;
+    let online = 0;
+    const latchChanges = [];
     for (const rack of racks) {
       rack.inlet = supply + 0.35 * rack.gapU * (rack.kw / 5) * containment;
       const patch = rack.units.some(({ unit }) => unit.part === 'patch1u');
       portCost += rack.portsUsed * (patch ? 1 : 2) / 24;
       rack.units = rack.units.map(({ unit, why }) => {
         const part = PARTS[unit.part];
-        const fan = state.incidents.some(({ type, unit: target }) => type === 'fan' && target === unit.id);
+        const fan = state.incidents.some(({ type, stage, unit: target }) =>
+          type === 'fan' && stage === 1 && target === unit.id);
         const temp = why ? rack.inlet : rack.inlet + 3 * unit.u / RULES.rackU + part.watts / part.u / 100 +
           (fan ? 6 : 0);
         const status = why ? 'off' : temp >= 35 ? 'throttled' : 'ok';
-        if (!why && isServer(unit)) {
-          const drive = state.incidents.some(({ type, unit: target }) => type === 'drive' && target === unit.id);
-          revenue += part.revenue / 24 * site.price * (0.6 + 0.4 * state.rep / 100) *
-            (status === 'throttled' ? 0.5 : 1) * (drive ? 0.8 : 1) * traffic;
+        const server = isServer(unit);
+        if (unit.hot ? rack.inlet < 30 : server && temp >= 42) latchChanges.push(unit);
+        if (server) {
+          servers++;
+          if (!why) {
+            online++;
+            const drive = state.incidents.some(({ type, stage, unit: target }) =>
+              type === 'drive' && stage === 1 && target === unit.id);
+            revenue += part.revenue / 24 * site.price * (0.6 + 0.4 * state.rep / 100) *
+              (status === 'throttled' ? 0.5 : 1) * (drive ? 0.8 : 1) * traffic;
+          }
         }
         return { id: unit.id, temp, status, why };
       });
@@ -307,12 +313,12 @@
     const cost = lines.power + lines.rent + lines.ports + lines.upgrades;
     return {
       ambient, supply, cooling, heat, cageKw, cageNameplateKw: nameplateWatts / 1000,
-      feedKw: feedKw(state), revenue, cost, lines, racks, coolers,
+      feedKw: feedKw(state), revenue, cost, lines, racks, coolers, servers, online, latchChanges, firewall,
     };
   }
 
   function metrics(state) {
-    const { revenue, cost, lines, ...conditions } = deriveHour(state);
+    const { revenue, cost, lines, servers, online, latchChanges, firewall, ...conditions } = deriveHour(state);
     const standing = state.standing + 1;
     return {
       ...conditions,
@@ -323,7 +329,265 @@
     };
   }
 
-  const core = { newGame, canPlace, place, lowestFreeU, sell, addBay, buyUpgrade, metrics };
+  function changeRep(state, amount) {
+    state.rep = Math.max(0, Math.min(100, state.rep + amount));
+  }
+
+  function stageResponses(incident) {
+    return THREATS[incident.type].responses[incident.stage] || [];
+  }
+
+  function responses(state, incidentId) {
+    const incident = state.incidents.find(({ id }) => id === incidentId);
+    if (!incident) return [];
+    const rack = state.bays[incident.bay];
+    const discount = incident.unit !== null && rack?.kind === 'rack' &&
+      rack.units.some(({ part }) => part === 'kvm1u');
+    return stageResponses(incident).map(({ id, label, price }) => ({ id, label, price: discount ? price / 2 : price }));
+  }
+
+  function closeIncident(state, id) {
+    state.incidents = state.incidents.filter((incident) => incident.id !== id);
+  }
+
+  function respond(state, incidentId, responseId) {
+    if (state.over) return refused('over');
+    const response = responses(state, incidentId).find(({ id }) => id === responseId);
+    if (!response) return refused('gone');
+    const price = cents(response.price);
+    if (state.cash < price) return refused('cash');
+    state.cash -= price;
+    state.stats.spent += price;
+    state.stats.answered++;
+    closeIncident(state, incidentId);
+    return { ok: true };
+  }
+
+  function eligibleTarget(state, kind, target) {
+    if (!kind) return target == null || (target.bay === null && target.unit === null);
+    if (!target || !validBay(state, target.bay)) return false;
+    const bay = state.bays[target.bay];
+    if (kind === 'cooler') return bay?.kind === 'cooler' && bay.id === target.unit;
+    const unit = bay?.kind === 'rack' && bay.units.find(({ id }) => id === target.unit);
+    return !!unit && (kind === 'drive' ? PARTS[unit.part].drives === true : isServer(unit));
+  }
+
+  function cableChance(state, target) {
+    const rack = state.bays[target.bay];
+    const unit = rack.units.find(({ id }) => id === target.unit);
+    if (downReason(state, unit, rackPower(state, target.bay, outageIn(state)))) return 0;
+    const servers = rack.units.filter(isServer).length;
+    const managers = rack.units.filter(({ part }) => part === 'cable1u').length;
+    return THREATS.cable.placeChance * (1 - Math.min(1, managers * 8 / servers));
+  }
+
+  function incidentRate(state, type, target) {
+    if (state.over || !known(THREATS, type)) return 0;
+    const threat = THREATS[type];
+    if (state.standing < (threat.standing || 1) || !eligibleTarget(state, INCIDENT_RULES.targets[type], target)) return 0;
+    if (state.incidents.some((incident) => incident.type === type &&
+      incident.bay === (target?.bay ?? null) && incident.unit === (target?.unit ?? null))) return 0;
+    if (state.incidents.length >= RULES.maxIncidents) return 0;
+    if (threat.responses[1]?.length &&
+        state.incidents.filter((incident) => stageResponses(incident).length).length >= RULES.maxAnswerable) return 0;
+    if (type === 'cable') return cableChance(state, target);
+    return (threat.siteKey ? SITES[state.site][threat.siteKey] : threat.chance) / 24;
+  }
+
+  function incidentChance(state, type, target, hour) {
+    const chance = incidentRate(state, type, target);
+    if (!chance || type !== 'fan') return chance;
+    // The tick pass uses the temperature measured before its thermal latch changes.
+    const rack = (hour || deriveHour(state)).racks.find(({ bay }) => bay === target.bay);
+    const { temp } = rack.units.find(({ id }) => id === target.unit);
+    return chance * (temp >= 35 ? 3 : 1);
+  }
+
+  function outageCover(state, duration) {
+    return state.bays.map((bay) => {
+      if (bay?.kind !== 'rack') return 0;
+      const kwh = bay.units.reduce((sum, { part }) => sum + (PARTS[part].kwh || 0), 0);
+      if (kwh && owns(state, 'generator')) return duration + 1;
+      return Math.floor(kwh / Math.max(0.1, rackLimits(bay.units).watts / 1000));
+    });
+  }
+
+  function startIncident(state, type, target) {
+    if (!incidentRate(state, type, target)) return null;
+    const threat = THREATS[type];
+    const firewall = (type === 'intrusion' || type === 'ddos') && deriveHour(state).firewall;
+    if (type === 'intrusion' && firewall) {
+      changeRep(state, INCIDENT_RULES.intrusion.blockedRep);
+      state.log.push({ t: state.t, text: 'Firewall blocked an intrusion.' });
+      if (state.log.length > RULES.logLines) state.log.shift();
+      return null;
+    }
+
+    let duration = threat.duration;
+    if (type === 'outage' && owns(state, 'generator')) duration = threat.generatorDuration;
+    if (type === 'ddos' && firewall) duration = threat.firewallDuration;
+    if (Array.isArray(duration)) {
+      const [min, max] = duration;
+      duration = min + Math.floor(draw(state) * (max - min + 1));
+    }
+    const incident = {
+      id: state.nextId++, type, bay: target?.bay ?? null, unit: target?.unit ?? null,
+      t0: state.t, since: state.t, until: duration === null ? null : state.t + duration,
+      deadline: threat.deadline === null ? null : state.t + threat.deadline * (owns(state, 'monitoring') ? 1.5 : 1),
+      stage: 1, cover: type === 'outage' ? outageCover(state, duration) : null,
+    };
+    state.incidents.push(incident);
+    return incident;
+  }
+
+  function settleAudit(state) {
+    const { passRep, failRep } = INCIDENT_RULES.audit;
+    const passed = owns(state, 'locks') && state.incidents.length === 0 &&
+      deriveHour(state).racks.every(({ units }) => units.every(({ temp }) => temp < 30));
+    changeRep(state, passed ? passRep : failRep);
+    if (passed) {
+      state.cash += state.lastDay;
+      state.stats.earned += state.lastDay;
+    }
+  }
+
+  function missDeadline(state, incident) {
+    if (stageResponses(incident).length) state.stats.missed++;
+    changeRep(state, INCIDENT_RULES[incident.type]?.missedRep || 0);
+    if (incident.type === 'intrusion') {
+      const { minFine, fineRate } = INCIDENT_RULES.intrusion;
+      const fine = Math.max(cents(minFine), Math.round(state.cash * fineRate));
+      state.cash -= fine;
+      state.stats.spent += fine;
+      closeIncident(state, incident.id);
+    } else {
+      incident.stage = 2;
+      incident.since = state.t;
+      incident.deadline = null;
+    }
+  }
+
+  function* incidentTargets(state, kind) {
+    if (!kind) {
+      yield null;
+      return;
+    }
+    for (const [bay, slot] of state.bays.entries()) {
+      if (kind === 'cooler' && slot?.kind === 'cooler') yield { bay, unit: slot.id };
+      if (kind !== 'cooler' && slot?.kind === 'rack') {
+        for (const unit of orderedUnits(slot)) yield { bay, unit: unit.id };
+      }
+    }
+  }
+
+  function runIncidents(state, quiet, hour) {
+    const ordered = [...state.incidents].sort((a, b) => a.id - b.id);
+    if (owns(state, 'noc')) {
+      for (const incident of ordered) {
+        const [response] = stageResponses(incident);
+        if (response && state.t - incident.since >= 2) respond(state, incident.id, response.id);
+      }
+    }
+
+    const open = new Set(state.incidents);
+    const ended = ordered.filter((incident) => open.has(incident) && incident.until != null && incident.until <= state.t);
+    for (const incident of ended) closeIncident(state, incident.id);
+    for (const incident of ended) {
+      if (incident.type === 'audit') settleAudit(state);
+    }
+
+    for (const incident of ordered) {
+      if (state.incidents.includes(incident) && incident.deadline != null && incident.deadline <= state.t) {
+        missDeadline(state, incident);
+      }
+    }
+    if (quiet) return null;
+    for (const type of Object.keys(THREATS)) {
+      if (type === 'cable') continue;
+      for (const target of incidentTargets(state, INCIDENT_RULES.targets[type])) {
+        const chance = incidentChance(state, type, target, hour);
+        if (chance && draw(state) < chance) return startIncident(state, type, target);
+      }
+    }
+    return null;
+  }
+
+  function closeDay(state) {
+    const revenue = state.day.revenue;
+    state.stats.peakDay = Math.max(state.stats.peakDay, Math.floor(revenue / 100));
+    let next = state.standing + 1;
+    while (Object.hasOwn(STANDINGS, next) && standingNeeds(state, next, revenue).every(({ met }) => met)) {
+      state.standing = next++;
+    }
+    state.lastDay = revenue;
+    state.day = { revenue: 0, cost: 0 };
+  }
+
+  function settleTick(state, { away = false, quiet = false } = {}) {
+    if (state.over) return null;
+    const hour = deriveHour(state);
+
+    // Settle the hour using the conditions before any latch changes.
+    for (const unit of hour.latchChanges) {
+      unit.hot = !unit.hot;
+      if (unit.hot) changeRep(state, -2);
+    }
+    const revenue = cents(away && !owns(state, 'hands') ? hour.revenue / 2 : hour.revenue);
+    const cost = cents(hour.cost);
+    state.cash += revenue - cost;
+    state.day.revenue += revenue;
+    state.day.cost += cost;
+    state.stats.earned += revenue;
+    state.stats.spent += cost;
+
+    if (hour.servers) {
+      changeRep(state, hour.online === hour.servers ? 0.02 : -2 * (1 - hour.online / hour.servers));
+    }
+
+    const started = runIncidents(state, quiet, hour);
+    state.t++;
+    if (state.t % 24 === 0) closeDay(state);
+
+    state.lowTicks = state.cash < -cents(BUDGETS[state.budget].credit) ? state.lowTicks + 1 : 0;
+    if (state.lowTicks >= 72) state.over = 'repossessed';
+    return started;
+  }
+
+  function tick(state, options) {
+    settleTick(state, options);
+    return state;
+  }
+
+  function advance(state, ticks, options) {
+    const { earned, spent } = state.stats;
+    const incidents = [];
+    let ran = 0;
+    for (; ran < ticks && !state.over; ran++) {
+      const started = settleTick(state, options);
+      if (started) incidents.push(started.type);
+    }
+    return {
+      ticks: ran,
+      revenue: (state.stats.earned - earned) / 100,
+      cost: (state.stats.spent - spent) / 100,
+      incidents,
+      standing: state.standing,
+    };
+  }
+
+  function awayTicks(elapsedMs) {
+    if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
+    return Math.min(Math.floor(elapsedMs / RULES.tickMs), RULES.awayCap);
+  }
+
+  function score(state) {
+    return Math.min(state.stats.peakDay, RULES.scoreMax);
+  }
+
+  const core = {
+    newGame, tick, advance, awayTicks, score, canPlace, place, lowestFreeU, sell, addBay, buyUpgrade, metrics,
+    startIncident, incidentChance, responses, respond,
+  };
   if (commonJS) {
     module.exports = core;
   } else {
