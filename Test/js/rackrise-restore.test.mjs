@@ -20,6 +20,7 @@ function validSave() {
   assert.equal(core.addBay(state, 1, 'cooler').ok, true);
   install(state, 0, 1, 'switch1u');
   const unit = install(state, 0, 2, 'store2u');
+  install(state, 0, 4, 'blank1u');
   assert.ok(core.startIncident(state, 'drive', { bay: 0, unit }));
   assert.ok(core.startIncident(state, 'cooler', { bay: 1, unit: state.bays[1].id }));
   assert.ok(core.startIncident(state, 'outage'));
@@ -89,15 +90,16 @@ const cases = [
   ['day record', 'day', null],
   ['stats record', 'stats', null],
   ['upgrade array', 'upgrades', {}],
-  ['known upgrade', 'upgrades.1', 'constructor'],
-  ['unique upgrade', 'upgrades.0', 'feed2'],
+  ['known upgrade', 'upgrades.3', 'constructor'],
+  ['unique upgrade', 'upgrades.2', 'feed2'],
   ['upgrade prerequisite', 'upgrades.1', 'monitoring'],
-  ['bay array', 'bays', { length: 4 }],
+  ['bay array', 'bays', { ...validSave().bays, length: 4 }],
   ['cage bay count', 'bays', [...validSave().bays, null]],
   ['bay kind', 'bays.3', { kind: 'shelf' }],
-  ['rack unit array', 'bays.0.units', {}],
+  ['rack unit array', 'bays.0.units', { ...validSave().bays[0].units, length: 3 }],
   ['unit record', 'bays.0.units.1', null],
-  ['known part', 'bays.0.units.0.part', 'constructor'],
+  // The array coerces to a valid catalog key if the known-part check is removed.
+  ['known part', 'bays.0.units.0.part', ['switch1u']],
   ['unit position lower bound', 'bays.0.units.0.u', 0],
   ['unit position integer', 'bays.0.units.0.u', 1.5],
   ['part height above 42U', 'bays.0.units.1.u', 42],
@@ -105,7 +107,7 @@ const cases = [
   ['thermal latch boolean', 'bays.0.units.0.hot', 0],
   ['unit id lower bound', 'bays.0.units.0.id', 0],
   ['cooler id required', 'bays.1.id', undefined],
-  ['duplicate unit ids', 'bays.0.units.0.id', validSave().bays[0].units[1].id],
+  ['duplicate unit ids', 'bays.0.units.0.id', validSave().bays[0].units[2].id],
   ['id shared with a cooler', 'bays.0.units.0.id', validSave().bays[1].id],
   ['id shared with an incident', 'bays.0.units.0.id', validSave().incidents[0].id],
   ['id strictly below nextId', 'bays.0.units.0.id', validSave().nextId],
