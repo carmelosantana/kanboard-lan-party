@@ -854,9 +854,18 @@
     $('lights').addEventListener('click', function () { setPref('lights', !prefs.lights); });
     $('sound').addEventListener('click', function () { setPref('sound', !prefs.sound); });
     document.addEventListener('pointerdown', function () { sound.unlock(); pressing = true; }, true);
-    ['pointerup', 'pointercancel'].forEach(function (type) {
-      document.addEventListener(type, function () { setTimeout(function () { pressing = false; }, 0); }, true);
-    });
+    // The pointer is "down" until its click has been handled: a pane rebuilt between pointerup and click would
+    // take the button away and lose the click. A press that ends without a click (a drag) lets go a moment later.
+    var release = function (delay) {
+      setTimeout(function () { if (pressing) { pressing = false; if (state && !$('play').hidden) { refresh(); } } }, delay);
+    };
+    // Capture phase: by the time the click's own handler runs, panes may rebuild again, so its result shows at once.
+    document.addEventListener('click', function () {
+      if (!pressing) { return; }
+      pressing = false;
+      setTimeout(function () { if (state && !$('play').hidden) { refresh(); } }, 0);
+    }, true);
+    ['pointerup', 'pointercancel'].forEach(function (type) { document.addEventListener(type, function () { release(300); }, true); });
     document.addEventListener('keydown', function () { sound.unlock(); }, true);
     $('start-exit').addEventListener('click', function () { LanParty.exit(); });
     window.addEventListener('resize', function () { layoutDirty = true; });
@@ -896,6 +905,7 @@
   lastScoreAt = Date.now();
   LanParty.ready().then(function (ready) {
     info = ready;
+    lastScoreAt = Date.now();   // the board counts its 60 s from the run it has just issued, not from the page load
     return LanParty.load().catch(function () { return null; });
   }).then(function (value) {
     prefs = View.readPrefs(value);
