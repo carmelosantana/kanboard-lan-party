@@ -11,6 +11,8 @@
   const refused = (reason) => ({ ok: false, reason });
   const owns = (state, id) => state.upgrades.includes(id);
   const known = (table, id) => typeof id === 'string' && Object.hasOwn(table, id);
+  const validSeed = (seed) => typeof seed === 'string' && seed.length >= 1 && seed.length <= 16 &&
+    !/[^A-Za-z0-9_.-]/.test(seed);
   const validBay = (state, bay) => Number.isInteger(bay) && bay >= 0 && bay < state.bays.length;
   const emptyRack = () => ({ kind: 'rack', units: [] });
   const orderedUnits = (rack) => [...rack.units].sort((a, b) => a.u - b.u);
@@ -32,8 +34,7 @@
   }
 
   function newGame({ site, budget, seed } = {}) {
-    if (!known(SITES, site) || !known(BUDGETS, budget) ||
-        typeof seed !== 'string' || !/^[A-Za-z0-9_.-]{1,16}$/.test(seed)) return null;
+    if (!known(SITES, site) || !known(BUDGETS, budget) || !validSeed(seed)) return null;
     return {
       v: 1, seed, rng: seedToInt(seed), site, budget, t: 0,
       cash: cents(BUDGETS[budget].cash), rep: 60, standing: 1,
@@ -586,8 +587,124 @@
     return Math.min(state.stats.peakDay, RULES.scoreMax);
   }
 
+  function savedInteger(value, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER) {
+    return Number.isSafeInteger(value) && !Object.is(value, -0) && value >= min && value <= max;
+  }
+
+  const savedCounter = (value) => savedInteger(value, 0, 1e9);
+  const savedMoney = (value) => savedInteger(value, -1e13, 1e13);
+  const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+  function restoreBay(value, claimId) {
+    if (!record(value)) return null;
+    if (value.kind === 'cooler' && claimId(value.id)) return { kind: 'cooler', id: value.id };
+    if (value.kind !== 'rack' || !Array.isArray(value.units) || value.units.length > RULES.rackU) return null;
+    const rack = emptyRack();
+    for (let i = 0; i < value.units.length; i++) {
+      const unit = value.units[i];
+      if (!record(unit)) return null;
+      const { id, part, u, hot } = unit;
+      if (!claimId(id) || !known(PARTS, part) || !fits(rack, u, PARTS[part]) || typeof hot !== 'boolean') return null;
+      rack.units.push({ id, part, u, hot });
+    }
+    return rack;
+  }
+
+  function restoreIncident(value, state, claimId) {
+    if (!record(value)) return null;
+    const { id, type, bay, unit, t0, since, until, deadline, stage, cover } = value;
+    if (!claimId(id) || !known(THREATS, type)) return null;
+    const threat = THREATS[type];
+    if (stage !== 1 && (stage !== 2 || !threat.responses[2])) return null;
+    const kind = INCIDENT_RULES.targets[type];
+    if ((kind && !savedInteger(bay, 0, state.bays.length - 1)) || !eligibleTarget(state, kind, { bay, unit })) {
+      return null;
+    }
+    if (!savedInteger(t0) || !savedInteger(since, t0, state.t) ||
+        (threat.duration === null ? until !== null : !savedInteger(until)) ||
+        (threat.deadline === null || stage === 2 ? deadline !== null : !savedInteger(deadline))) return null;
+
+    let coverCopy = null;
+    if (type === 'outage') {
+      if (!Array.isArray(cover) || cover.length !== state.bays.length) return null;
+      coverCopy = [];
+      for (let i = 0; i < cover.length; i++) {
+        if (!savedInteger(cover[i], 0, 1000)) return null;
+        coverCopy.push(cover[i]);
+      }
+    } else if (cover !== null) {
+      return null;
+    }
+    return { id, type, bay, unit, t0, since, until, deadline, stage, cover: coverCopy };
+  }
+
+  function restore(value) {
+    if (!record(value)) return null;
+    const { v, seed, rng, site, budget, t, cash, rep, standing, nextId, lastDay, lowTicks, over } = value;
+    if (v !== 1 || !known(SITES, site) || !known(BUDGETS, budget) || !validSeed(seed) ||
+        !savedInteger(rng, 0, 4294967295) || !savedCounter(t) || !savedCounter(nextId) || !savedCounter(lowTicks) ||
+        !savedMoney(cash) || !savedMoney(lastDay) || !Number.isFinite(rep) || rep < 0 || rep > 100 ||
+        !savedInteger(standing, 1, 5) || (over !== null && over !== 'repossessed')) return null;
+
+    if (!record(value.day) || !record(value.stats)) return null;
+    const { revenue, cost } = value.day;
+    const { peakDay, earned, spent, answered, missed } = value.stats;
+    if (!savedMoney(revenue) || !savedMoney(cost) || !savedMoney(earned) || !savedMoney(spent) ||
+        !savedInteger(peakDay, 0, RULES.scoreMax) || !savedCounter(answered) || !savedCounter(missed)) return null;
+
+    const upgrades = [];
+    if (!Array.isArray(value.upgrades) || value.upgrades.length > Object.keys(UPGRADES).length) return null;
+    for (let i = 0; i < value.upgrades.length; i++) {
+      const id = value.upgrades[i];
+      if (!known(UPGRADES, id) || upgrades.includes(id)) return null;
+      upgrades.push(id);
+    }
+    if (upgrades.some((id) => UPGRADES[id].needs && !upgrades.includes(UPGRADES[id].needs))) return null;
+
+    const ids = new Set();
+    function claimId(id) {
+      if (!savedInteger(id, 1, nextId - 1) || ids.has(id)) return false;
+      ids.add(id);
+      return true;
+    }
+
+    const bays = [];
+    const cageSize = RULES.bays.findLast((size) => upgrades.includes('cage' + size)) ?? RULES.bays[0];
+    if (!Array.isArray(value.bays) || value.bays.length !== cageSize) return null;
+    for (let i = 0; i < cageSize; i++) {
+      const bay = value.bays[i];
+      const restored = bay === null ? null : restoreBay(bay, claimId);
+      if (bay !== null && restored === null) return null;
+      bays.push(restored);
+    }
+
+    const incidents = [];
+    if (!Array.isArray(value.incidents) || value.incidents.length > RULES.maxIncidents) return null;
+    const location = { bays, t };
+    for (let i = 0; i < value.incidents.length; i++) {
+      const incident = restoreIncident(value.incidents[i], location, claimId);
+      if (!incident) return null;
+      incidents.push(incident);
+    }
+
+    const log = [];
+    if (!Array.isArray(value.log) || value.log.length > RULES.logLines) return null;
+    for (let i = 0; i < value.log.length; i++) {
+      const line = value.log[i];
+      if (!record(line) || !savedInteger(line.t) || typeof line.text !== 'string' || line.text.length > RULES.logText) {
+        return null;
+      }
+      log.push({ t: line.t, text: line.text });
+    }
+
+    return {
+      v, seed, rng, site, budget, t, cash, rep, standing, bays, upgrades, incidents, nextId,
+      day: { revenue, cost }, lastDay, stats: { peakDay, earned, spent, answered, missed }, lowTicks, over, log,
+    };
+  }
+
   const core = {
-    newGame, tick, advance, awayTicks, score, canPlace, place, lowestFreeU, sell, addBay, buyUpgrade, metrics,
+    newGame, tick, advance, awayTicks, score, restore, canPlace, place, lowestFreeU, sell, addBay, buyUpgrade, metrics,
     startIncident, incidentChance, responses, respond,
   };
   if (commonJS) {
