@@ -65,7 +65,7 @@
     cable: ['Knocked cable', 'A plug came loose while you were installing.']
   };
   var REASON = {
-    over: 'The cage was repossessed.', bay: 'Pick a rack first.', part: 'Unknown part.', fit: 'No room there.',
+    over: 'The cage was repossessed.', bay: 'That bay cannot take it.', part: 'Unknown part.', fit: 'No room there.',
     cash: 'Not enough cash.', rackPower: 'This rack can\'t carry the load. Add a power strip.',
     feed: 'The cage feed is full. Upgrade the feed.', ports: 'No free switch ports in this rack. Add a switch.',
     gone: 'That is already gone.', owned: 'Already owned.', needs: 'Needs the step before it.',
@@ -100,6 +100,7 @@
   var state = null;         // the core's state
   var metrics = null;
   var sent = 0;             // the peak the board last accepted
+  var owed = null;          // a finished cage's best day the board has not had yet: {score, mode, level, seed}
   var lastScoreAt = 0;      // ms; the page load or the last accepted score
   var speed = 1, acc = 0, lastFrame = 0, lastOverlay = 0, hiddenAt = 0;
   var selectedBay = 0, selectedUnit = 0, placing = null, hover = null;
@@ -152,20 +153,23 @@
   }
 
   // ---- saving and scores -----------------------------------------------------------------------------
-  function envelope() { return { v: 1, savedAt: Date.now(), sent: sent, prefs: prefs, state: state }; }
+  function envelope() { return { v: 1, savedAt: Date.now(), sent: sent, prefs: prefs, owed: owed, state: state }; }
 
-  function save() {
-    if (!state) { return Promise.resolve(); }
-    if (saving) { saveDirty = true; return Promise.resolve(); }
+  var savingDone = Promise.resolve();
+  /** Saves the envelope. One save is in flight at a time; a call during one waits for it, then saves again. */
+  function save(evenEmpty) {
+    if (!state && !owed && !evenEmpty) { return Promise.resolve(); }
+    if (saving) { saveDirty = true; return savingDone; }
     saving = true;
     saveDirty = false;
     lastSaveAt = Date.now();
-    return LanParty.save(envelope()).catch(function (e) {
+    savingDone = LanParty.save(envelope()).catch(function (e) {
       if (e && e.code !== 'rate_limited') { toast('Could not save: ' + (e.message || e.code)); }
     }).then(function () {
       saving = false;
-      if (saveDirty) { return save(); }
+      if (saveDirty) { return save(true); }
     });
+    return savingDone;
   }
 
   // LAN Party refuses a score sooner than 60 s after the page loaded or the last accepted one.
@@ -174,8 +178,30 @@
     if (peak <= sent || Date.now() - lastScoreAt < 61000) { return Promise.resolve(false); }
     lastScoreAt = Date.now();
     return LanParty.submitScore({ score: peak, mode: state.budget, level: state.site, seed: state.seed })
-      .then(function () { sent = peak; saveDirty = true; return true; })
+      .then(function () { sent = peak; return save().then(function () { return true; }); })   // so the next visit does not send it again
       .catch(function () { return false; });
+  }
+
+  /**
+   * A cage that ended with a best day the board has not seen leaves it in `owed`, saved with the game. It goes
+   * out as soon as the 61 s rule allows, in this visit or the next.
+   */
+  var owedTimer = 0, owedTries = 0;
+  function settleOwed() {
+    clearTimeout(owedTimer);
+    if (!owed) { return; }
+    var wait = 61000 - (Date.now() - lastScoreAt);
+    if (wait > 0) { owedTimer = setTimeout(settleOwed, wait + 50); return; }
+    var debt = owed;
+    lastScoreAt = Date.now();
+    LanParty.submitScore({ score: debt.score, mode: debt.mode, level: debt.level, seed: debt.seed }).then(function () {
+      if (owed === debt) { owed = null; }
+      save(true);
+    }, function (e) {
+      // A refusal that will not change (too high, no such mode) is dropped; anything else is tried again.
+      if (e && e.code !== 'rate_limited' && e.code !== 'missing') { if (owed === debt) { owed = null; save(true); } return; }
+      if (++owedTries < 3) { owedTimer = setTimeout(settleOwed, 61000); }   // otherwise the next visit tries
+    });
   }
 
   // ---- the start screen --------------------------------------------------------------------------------
@@ -291,6 +317,12 @@
     if (state.over) { gameOver(); }
   }
 
+  /** The core names an upgrade a standing needs by its id; the player sees its name. */
+  function needLabel(label) {
+    var id = /^Upgrade: (\w+)$/.exec(label);
+    return id && UPGRADE_TEXT[id[1]] ? UPGRADE_TEXT[id[1]][0] : label.replace(/^\$(\d+)/, function (m, n) { return money(Number(n)); });
+  }
+
   // ---- lights and sound --------------------------------------------------------------------------------------
   function newestIncident() {
     return state.incidents.reduce(function (max, i) { return Math.max(max, i.id); }, 0);
@@ -329,14 +361,23 @@
   }
 
   function gameOver() {
-    submitPeak();
     sound.quiet(true);
+    var ended = state, peak = Core.score(state);
+    submitPeak().then(function (accepted) {
+      // Refused only for being too soon after the last score: keep it, and send it when the rule allows.
+      if (!accepted && peak > sent && !owed) {
+        owed = { score: peak, mode: ended.budget, level: ended.site, seed: ended.seed };
+        save();
+        settleOwed();
+      }
+    });
     ask('Repossessed', 'The cage ran past its credit line for three days and the landlord took it back. Best day: ' +
       money(state.stats.peakDay) + '.', null, 'Start a new cage').then(function () {
       state = null;
+      sent = 0;
       document.body.classList.remove('lights-off');
       sound.set(false);
-      LanParty.save({ v: 1, savedAt: Date.now(), sent: sent, prefs: prefs, state: null }).catch(function () {});
+      save(true);
       startScreen(null);
     });
   }
@@ -407,10 +448,21 @@
   }
 
   // ---- panels -------------------------------------------------------------------------------------------------
+  var pressing = false;   // a pointer is down: a rebuild now would swallow the click
+  /**
+   * Rebuilds a pane when its signature changes. Not while a pointer is down on the page, and the button that had
+   * the keyboard focus gets it back (the same button by position), so the panels stay usable while the clock runs.
+   */
   function once(key, sig, build) {
-    if (sigs[key] === sig) { return; }
+    if (sigs[key] === sig || pressing) { return; }
     sigs[key] = sig;
+    var active = document.activeElement, pane = active && active.closest ? active.closest('.pane, .bay-tabs') : null;
+    var at = pane ? Array.prototype.indexOf.call(pane.querySelectorAll('button'), active) : -1;
     build();
+    if (pane && at >= 0 && !pane.contains(document.activeElement)) {
+      var again = pane.querySelectorAll('button')[at];
+      if (again && !again.disabled) { again.focus({ preventScroll: true }); }
+    }
   }
 
   function refresh() {
@@ -667,7 +719,7 @@
       kids.push(el('div', { class: 'item' }, [
         el('h3', { text: 'Next standing: ' + Catalog.STANDINGS[metrics.next.standing].name }),
         el('div', {}, metrics.next.needs.map(function (n) {
-          return el('div', { class: 'check' + (n.met ? ' met' : '') }, [el('span', { class: 'mark', text: n.met ? '[x]' : '[ ]' }), el('span', { text: n.label })]);
+          return el('div', { class: 'check' + (n.met ? ' met' : '') }, [el('span', { class: 'mark', text: n.met ? '[x]' : '[ ]' }), el('span', { text: needLabel(n.label) })]);
         }))
       ]));
     } else {
@@ -801,7 +853,10 @@
     $('exit').addEventListener('click', leave);
     $('lights').addEventListener('click', function () { setPref('lights', !prefs.lights); });
     $('sound').addEventListener('click', function () { setPref('sound', !prefs.sound); });
-    document.addEventListener('pointerdown', function () { sound.unlock(); }, true);
+    document.addEventListener('pointerdown', function () { sound.unlock(); pressing = true; }, true);
+    ['pointerup', 'pointercancel'].forEach(function (type) {
+      document.addEventListener(type, function () { setTimeout(function () { pressing = false; }, 0); }, true);
+    });
     document.addEventListener('keydown', function () { sound.unlock(); }, true);
     $('start-exit').addEventListener('click', function () { LanParty.exit(); });
     window.addEventListener('resize', function () { layoutDirty = true; });
@@ -824,6 +879,7 @@
         var report = Core.advance(state, Core.awayTicks(gone), { away: true });
         listen();
         changed(true);
+        if (state.over) { gameOver(); return; }
         if (report.ticks >= 24) { awayCard(report); } else if (report.ticks) { toast('While you were away: ' + money(report.revenue - report.cost)); }
       }
     });
@@ -831,7 +887,7 @@
 
   function leave() {
     $('exit').disabled = true;
-    submitPeak().then(function () { return save(); }).then(function () { return LanParty.exit(); })
+    submitPeak().then(function () { return save(); }).then(function () { return savingDone; }).then(function () { return LanParty.exit(); })
       .catch(function () { $('exit').disabled = false; });
   }
 
@@ -843,6 +899,8 @@
     return LanParty.load().catch(function () { return null; });
   }).then(function (value) {
     prefs = View.readPrefs(value);
+    owed = View.readOwed(value);
+    settleOwed();
     startScreen(View.readEnvelope(value, Date.now(), Core.restore));
   }).catch(function (e) {
     $('loading').firstElementChild.textContent = 'Rackrise could not start: ' + (e && e.message || 'unknown error');

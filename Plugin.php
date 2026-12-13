@@ -38,7 +38,11 @@ class Plugin extends Base
         $this->container['lanpartyScores'] = fn ($c) => new ScoreService($c);
 
         if (isset($this->container['api'])) {
-            $this->api->getProcedureHandler()->withObject(new LanPartyProcedure($this->container));
+            // Named one by one: withObject() would also answer for the constructor and anything added later.
+            $procedure = new LanPartyProcedure($this->container);
+            foreach (LanPartyProcedure::METHODS as $method) {
+                $this->api->getProcedureHandler()->withClassAndMethod($method, $procedure, $method);
+            }
         }
 
         $ownGames = array_map(

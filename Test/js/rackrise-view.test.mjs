@@ -75,7 +75,7 @@ test('fitScale offers a scale for each axis', () => {
   assert.equal(View.fitScale(390, 700, BAYS, 1).byWidth, 390 / (2 * View.SIDE + 300));
 });
 
-// Kills: trusting a save without a time, with a time in the future (free away days), or with a bad state.
+// Kills: trusting a save without a time or with a bad state, or giving away days for a time in the future.
 test('readEnvelope accepts only a current envelope with a restorable state', () => {
   const now = 1765600000000;
   const state = Core.newGame({ site: 'fjord', budget: 'seed', seed: 'abc' });
@@ -87,12 +87,14 @@ test('readEnvelope accepts only a current envelope with a restorable state', () 
   assert.notEqual(env.state, good.state);
 
   for (const bad of [null, 7, 'x', [], {}, { ...good, v: 2 }, { ...good, savedAt: undefined }, { ...good, savedAt: '5' },
-    { ...good, savedAt: NaN }, { ...good, savedAt: 0 }, { ...good, savedAt: now + 3600000 }, { ...good, state: null },
+    { ...good, savedAt: NaN }, { ...good, savedAt: 0 }, { ...good, state: null },
     { ...good, state: { ...good.state, site: 'moon' } }]) {
     assert.equal(View.readEnvelope(bad, now, Core.restore), null, JSON.stringify(bad)?.slice(0, 60));
   }
   // A clock a few seconds ahead is tolerated, but never credits negative time.
   assert.equal(View.readEnvelope({ ...good, savedAt: now + 2000 }, now, Core.restore).savedAt, now);
+  // A clock wound back by an hour keeps the cage and earns nothing: savedAt becomes now.
+  assert.equal(View.readEnvelope({ ...good, savedAt: now + 3600000 }, now, Core.restore).savedAt, now);
   assert.equal(View.readEnvelope({ ...good, sent: -5 }, now, Core.restore).sent, 0);
   assert.equal(View.readEnvelope({ ...good, sent: 'x' }, now, Core.restore).sent, 0);
 });
@@ -103,4 +105,16 @@ test('money formats whole dollars', () => {
   assert.equal(View.money(1234.4), '$1,234');
   assert.equal(View.money(1234567.5), '$1,234,568');
   assert.equal(View.money(-987.6), '-$988');
+});
+
+test('readOwed keeps only a best day the catalog could have produced', () => {
+  // Kills: an edited save sending any score to any board, or a hostile key reaching the SDK call.
+  const good = { score: 1325, mode: 'seed', level: 'harbor', seed: 'abc-1' };
+  assert.deepEqual(View.readOwed({ owed: { ...good, extra: 1 } }), good);
+  for (const bad of [undefined, null, 'x', {}, { owed: null }, { owed: [] }, { owed: { ...good, score: 0 } }, { owed: { ...good, score: 1.5 } },
+    { owed: { ...good, score: '1325' } }, { owed: { ...good, score: 50000001 } }, { owed: { ...good, mode: 'toString' } },
+    { owed: { ...good, mode: 'rich' } }, { owed: { ...good, level: 'constructor' } }, { owed: { ...good, level: 7 } },
+    { owed: { ...good, seed: '' } }, { owed: { ...good, seed: 'x'.repeat(17) } }, { owed: { ...good, seed: '<b>' } }]) {
+    assert.equal(View.readOwed(bad), null, JSON.stringify(bad));
+  }
 });

@@ -6,6 +6,9 @@ use Pimple\Container;
 
 final class LanPartyProcedure
 {
+    /** The JSON-RPC procedures this class answers; nothing else on it is reachable. */
+    public const METHODS = ['getLanPartyGames', 'getLanPartySave', 'getLanPartyScores'];
+
     private readonly ProcedureModel $model;
 
     public function __construct(Container $container)

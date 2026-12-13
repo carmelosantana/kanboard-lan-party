@@ -195,6 +195,25 @@ class LanPartyProcedureTest extends Base
         $procedure->$method(...$params);
     }
 
+    public function testOnlyTheThreeNamedProceduresAreReachable(): void
+    {
+        // Kills: registering the whole object, which lets a caller invoke its constructor and get a 500.
+        $server = new Server();
+        $this->container['api'] = $server;
+        (new Plugin($this->container))->initialize();
+        $handler = $server->getProcedureHandler();
+        $public = array_map(fn ($m) => $m->getName(), (new \ReflectionClass(LanPartyProcedure::class))->getMethods(\ReflectionMethod::IS_PUBLIC));
+        $this->assertSame(array_merge(['__construct'], LanPartyProcedure::METHODS), $public);
+        foreach (['__construct', '__get', '__destruct', 'model'] as $name) {
+            try {
+                $handler->executeProcedure($name, [[]]);
+                $this->fail($name.' is reachable over JSON-RPC');
+            } catch (\BadFunctionCallException $e) {
+                $this->assertSame('Unable to find the procedure', $e->getMessage());
+            }
+        }
+    }
+
     public function testPluginRegistersProceduresAndParserReturnsNullForWrongType(): void
     {
         // Kills: omitting RPC registration or letting dispatcher type errors escape.

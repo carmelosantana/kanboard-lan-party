@@ -84,13 +84,13 @@
 
   /**
    * The page's save is an envelope {v: 1, savedAt, sent, state}. Returns {state, savedAt, sent} for a usable one,
-   * or null: not an object, another version, a savedAt that is missing or in the future (a wound-back clock must
-   * not mint away time), or a state the core refuses.
+   * or null: not an object, another version, no usable savedAt, or a state the core refuses. A savedAt in the
+   * future (a clock that was wound back) counts as now: the cage is kept and earns no away time.
    */
   function readEnvelope(value, now, restore) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || value.v !== 1) { return null; }
     var savedAt = value.savedAt;
-    if (typeof savedAt !== 'number' || !isFinite(savedAt) || savedAt <= 0 || savedAt > now + 60000) { return null; }
+    if (typeof savedAt !== 'number' || !isFinite(savedAt) || savedAt <= 0) { return null; }
     var state = restore(value.state);
     if (!state) { return null; }
     var sent = typeof value.sent === 'number' && isFinite(value.sent) && value.sent >= 0 ? Math.floor(value.sent) : 0;
@@ -102,6 +102,21 @@
     var p = value && typeof value === 'object' && !Array.isArray(value) && value.prefs;
     p = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
     return { lights: p.lights !== false, sound: p.sound === true };
+  }
+
+  /**
+   * A finished cage's best day that the board has not had yet, or null: {score, mode, level, seed}, each checked
+   * against the catalog, since the save is the player's to edit.
+   */
+  function readOwed(value) {
+    var o = value && typeof value === 'object' && !Array.isArray(value) && value.owed;
+    if (!o || typeof o !== 'object' || Array.isArray(o)) { return null; }
+    var own = Object.prototype.hasOwnProperty;
+    if (!Number.isInteger(o.score) || o.score < 1 || o.score > Catalog.RULES.scoreMax) { return null; }
+    if (typeof o.mode !== 'string' || !own.call(Catalog.BUDGETS, o.mode)) { return null; }
+    if (typeof o.level !== 'string' || !own.call(Catalog.SITES, o.level)) { return null; }
+    if (typeof o.seed !== 'string' || !/^[A-Za-z0-9._-]{1,16}$/.test(o.seed)) { return null; }
+    return { score: o.score, mode: o.mode, level: o.level, seed: o.seed };
   }
 
   /** "$1,234" from dollars; cents are dropped (floor toward zero keeps a small loss visible as -$0 never). */
@@ -428,6 +443,6 @@
     RACK_W: RACK_W, RACK_H: RACK_H, COOLER_W: COOLER_W, PANEL_W: PANEL_W, UNIT: UNIT, OPEN_X: OPEN_X,
     OPEN_BOTTOM: OPEN_BOTTOM, RACK_U: RACK_U, TOP: TOP, FLOOR: FLOOR, SIDE: SIDE,
     layout: layout, fitScale: fitScale, unitRect: unitRect, hitTest: hitTest, unitAt: unitAt,
-    readEnvelope: readEnvelope, readPrefs: readPrefs, money: money, Renderer: Renderer
+    readEnvelope: readEnvelope, readPrefs: readPrefs, readOwed: readOwed, money: money, Renderer: Renderer
   };
 });
