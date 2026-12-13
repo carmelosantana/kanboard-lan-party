@@ -336,22 +336,48 @@ test('a tick stops drawing after the first incident and its duration', () => {
   assert.equal(state.rng, rngAfter(780946, 2));
 });
 
-// Kills answering before two ticks in a stage, applying deadlines before NOC, and suppressing free answers.
-test('NOC answers at the deadline before it takes effect, including a free response', () => {
+// Kills recomputing the fan chance after the thermal latch changes.
+test('a fan roll uses the temperature before a server recovers from overheating', () => {
   const { state, target } = rig();
+  assert.equal(core.place(state, 0, 4, 'cable1u').ok, true);
+  assert.equal(core.place(state, 0, 5, 'pdu1u').ok, true);
+  const gpu = core.place(state, 0, 39, 'gpu4u');
+  assert.equal(gpu.ok, true);
+  const gpuTarget = { ...target, unit: gpu.unit };
+  state.bays[0].units.find(({ id }) => id === gpu.unit).hot = true;
+  assert.equal(unitView(state, gpuTarget).why, 'heat');
+  closeTo(core.incidentChance(state, 'fan', gpuTarget), 1 / 2880);
+  // The GPU's fan roll is 0.000789, between the base and hot chances.
+  state.rng = 173;
+  core.tick(state);
+  assert.equal(unitView(state, gpuTarget).status, 'throttled');
+  assert.deepEqual(state.incidents, []);
+  assert.equal(state.rng, rngAfter(173, 12));
+});
+
+// Kills applying deadlines before NOC.
+test('NOC answers an incident on its deadline tick before the penalty applies', () => {
+  const { state, target } = rig();
+  state.rep = 100;
   const drive = core.startIncident(state, 'drive', target);
-  state.t = drive.deadline - 2;
-  const cable = core.startIncident(state, 'cable', target);
+  state.t = drive.deadline - 1;
+  quiet(state);
+  assert.equal(state.t, drive.deadline);
+  assert.deepEqual(state.incidents, [drive]);
+  assert.equal(state.stats.answered, 0);
+  const spent = state.stats.spent;
+  const cost = state.day.cost;
   state.upgrades.push('noc');
   quiet(state);
-  quiet(state);
   assert.equal(state.stats.answered, 1);
-  assert.deepEqual(state.incidents.map(({ id }) => id), [cable.id]);
-  quiet(state);
-  assert.equal(state.stats.answered, 2);
   assert.equal(state.stats.missed, 0);
+  assert.equal(state.rep, 100);
+  assert.equal(state.stats.spent - spent, state.day.cost - cost + 18000);
   assert.deepEqual(state.incidents, []);
+});
 
+// Kills answering before two ticks in the current stage.
+test('NOC waits two ticks after a deadline changes the stage', () => {
   const late = rig();
   const fan = core.startIncident(late.state, 'fan', late.target);
   late.state.t = fan.deadline;
@@ -362,6 +388,39 @@ test('NOC answers at the deadline before it takes effect, including a free respo
   quiet(late.state);
   assert.equal(late.state.stats.answered, 1);
   assert.deepEqual(late.state.incidents, []);
+});
+
+// Kills rejecting a manual free response while cash is negative.
+test('the player can reseat a cable while using credit', () => {
+  const { state, target } = rig();
+  const cable = core.startIncident(state, 'cable', target);
+  const spent = state.stats.spent;
+  state.cash = -1000;
+  assert.deepEqual(core.respond(state, cable.id, 'reseat'), { ok: true });
+  assert.equal(state.cash, -1000);
+  assert.equal(state.stats.spent, spent);
+  assert.equal(state.stats.answered, 1);
+  assert.deepEqual(state.incidents, []);
+});
+
+// Kills skipping a free NOC answer while cash is negative or answering it too early.
+test('NOC reseats a cable after two ticks while using credit', () => {
+  const { state, target } = rig();
+  const cable = core.startIncident(state, 'cable', target);
+  state.cash = -1000;
+  state.upgrades.push('noc');
+  quiet(state);
+  quiet(state);
+  assert.deepEqual(state.incidents, [cable]);
+  const { cash } = state;
+  const { cost } = state.day;
+  const { spent } = state.stats;
+  quiet(state);
+  const hourlyCost = state.day.cost - cost;
+  assert.equal(state.cash, cash - hourlyCost);
+  assert.equal(state.stats.spent, spent + hourlyCost);
+  assert.equal(state.stats.answered, 1);
+  assert.deepEqual(state.incidents, []);
 });
 
 // Kills auto-answering in array order, borrowing to pay, skipping retry, or charging full price with a KVM.
@@ -405,40 +464,60 @@ test('an incident expiring in the audit hour no longer blocks the audit', () => 
 test('outages use nameplate UPS cover and either generator restores power', () => {
   for (const generator of [false, true]) {
     const { state, target } = rig();
+    state.rep = 100;
     core.place(state, 0, 4, 'cable1u');
     assert.equal(core.place(state, 0, 5, 'ups2u').ok, true);
     core.addBay(state, 1, 'cooler');
     const fault = core.startIncident(state, 'psu', target);
     if (generator) state.upgrades.push('generator');
     const outage = core.startIncident(state, 'outage');
-    assert.equal(outage.cover[0], generator ? 2 : 9);
+    assert.equal(outage.cover[0], generator ? 1 : 9);
     if (generator) assert.equal(outage.until, state.t + 1);
     assert.equal(core.metrics(state).racks[0].carried, true);
     assert.equal(core.metrics(state).coolers[0].status, 'off');
     core.respond(state, fault.id, 'psu');
     assert.equal(unitView(state, target).status, 'ok');
     if (generator) {
+      // The outage starts after this tick has already settled.
       state.t++;
       assert.equal(core.metrics(state).racks[0].carried, true);
       quiet(state);
+      assert.equal(state.day.revenue, 1250);
+      assert.deepEqual(state.incidents, []);
     } else {
-      // Raise the nameplate load in a second rig to exercise the transition off battery.
-      const loaded = rig();
-      core.place(loaded.state, 0, 4, 'cable1u');
-      core.place(loaded.state, 0, 5, 'pdu1u');
-      core.place(loaded.state, 0, 6, 'ups2u');
-      core.place(loaded.state, 0, 8, 'gpu4u');
-      const outage = core.startIncident(loaded.state, 'outage');
-      assert.equal(outage.cover[0], 1);
-      assert.equal(core.metrics(loaded.state).racks[0].carried, true);
-      loaded.state.t++;
-      assert.equal(core.metrics(loaded.state).racks[0].carried, false);
-      assert.equal(unitView(loaded.state, loaded.target).why, 'power');
-      assert.equal(core.respond(state, state.incidents[0].id, 'generator').ok, true);
+      assert.equal(core.respond(state, outage.id, 'generator').ok, true);
     }
     assert.equal(core.metrics(state).coolers[0].status, 'ok');
   }
 });
+
+for (const [batteries, cover] of [[1, 1], [2, 3]]) {
+  // Kills counting the already-settled start hour against the UPS or carrying one hour too many.
+  test(`UPS cover of ${cover} expires after that many settled outage hours`, () => {
+    const { state, target } = rig();
+    assert.equal(core.place(state, 0, 4, 'cable1u').ok, true);
+    assert.equal(core.place(state, 0, 5, 'pdu1u').ok, true);
+    assert.equal(core.place(state, 0, 6, 'ups2u').ok, true);
+    assert.equal(core.place(state, 0, 8, 'gpu4u').ok, true);
+    if (batteries === 2) assert.equal(core.place(state, 0, 12, 'ups2u').ok, true);
+    state.rng = 4; // Gives the outage six hours, longer than either battery configuration.
+    const outage = core.startIncident(state, 'outage');
+    assert.equal(outage.cover[0], cover);
+    assert.ok(outage.until > outage.t0 + cover + 1);
+    state.t++;
+    for (let hour = 1; hour <= cover; hour++) {
+      assert.equal(core.metrics(state).racks[0].carried, true, `hour ${hour}`);
+      const { revenue } = state.day;
+      quiet(state);
+      assert.ok(state.day.revenue > revenue, `hour ${hour}`);
+    }
+    assert.equal(core.metrics(state).racks[0].carried, false);
+    assert.equal(unitView(state, target).why, 'power');
+    const { revenue } = state.day;
+    quiet(state);
+    assert.equal(state.day.revenue, revenue);
+  });
+}
 
 // Kills treating a powered-down firewall as live or turning a blocked intrusion into a payable alert.
 test('live firewalls shorten and mitigate DDoS and turn away intrusions', () => {
