@@ -148,6 +148,13 @@
     },
   };
 
+  const INCIDENT_RULES = {
+    targets: { drive: 'drive', fan: 'server', psu: 'server', cooler: 'cooler', cable: 'server' },
+    drive: { missedRep: -5 },
+    intrusion: { blockedRep: 0.5, missedRep: -15, minFine: 2000, fineRate: 0.10 },
+    audit: { passRep: 8, failRep: -4 },
+  };
+
   const RULES = {
     tickMs: 1250,
     awayCap: 2880,
@@ -175,7 +182,7 @@
     return value;
   }
 
-  const catalog = deepFreeze({ PARTS, SITES, BUDGETS, UPGRADES, STANDINGS, THREATS, RULES });
+  const catalog = deepFreeze({ PARTS, SITES, BUDGETS, UPGRADES, STANDINGS, THREATS, INCIDENT_RULES, RULES });
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = catalog;
   } else {
