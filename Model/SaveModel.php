@@ -36,7 +36,12 @@ class SaveModel extends Base
 
     public function load(int $userId, string $slug): ?string
     {
-        $json = $this->db->table(self::TABLE)->eq('user_id', $userId)->eq('game_slug', $slug)->findOneColumn('data');
-        return $json === false || $json === null ? null : (string) $json;
+        return $this->loadRow($userId, $slug)['data'] ?? null;
+    }
+
+    public function loadRow(int $userId, string $slug): ?array
+    {
+        return $this->db->table(self::TABLE)->columns('data', 'updated_at')
+            ->eq('user_id', $userId)->eq('game_slug', $slug)->findOne();
     }
 }

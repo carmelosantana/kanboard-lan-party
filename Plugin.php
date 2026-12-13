@@ -3,6 +3,7 @@ namespace Kanboard\Plugin\LanParty;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\LanParty\Api\LanPartyProcedure;
 use Kanboard\Plugin\LanParty\Helper\LanPartyKitHelper;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\ScoreService;
@@ -35,6 +36,10 @@ class Plugin extends Base
         };
 
         $this->container['lanpartyScores'] = fn ($c) => new ScoreService($c);
+
+        if (isset($this->container['api'])) {
+            $this->api->getProcedureHandler()->withObject(new LanPartyProcedure($this->container));
+        }
 
         $ownGames = array_map(
             fn (string $path) => ['plugin' => 'LanParty', 'path' => $path],
