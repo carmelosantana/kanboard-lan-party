@@ -135,7 +135,7 @@ final class RoomServiceTest extends Base
         $this->assertTrue($rooms->finish($room,'race',[]));
     }
 
-    public function testAutoStartSealsFriendsRoomAfterConfirmation(): void
+    public function testAutoStartReopensOnReleaseUntilTheOwnerCloses(): void
     {
         if (DB_DRIVER !== 'sqlite') $this->markTestSkipped('Independent SQLite host');
         $adapter = new GameAdapter('race/1','/play',fn () => true,fn () => true,fn () => true,'duel',2,true);
@@ -153,9 +153,13 @@ final class RoomServiceTest extends Base
         $this->assertTrue($send('room.read',$p)['started']);
         $this->assertTrue($rooms->exit($room,$p['attempt']));
         $other = $this->payload($room,'other');
-        $this->assertFalse($rooms->joinable(self::PEER,1,$other['player'],$room,self::ID,'race/1',true));
-        $this->assertSame('conflict',$send('room.join',$other)['error']);
+        $this->assertTrue($rooms->joinable(self::PEER,1,$other['player'],$room,self::ID,'race/1',true));
+        $this->assertFalse($send('room.read',$other)['started']);
         $this->assertFalse($rooms->finish($room,'race',[]));
+        $this->assertTrue($send('room.join',$other)['ok']);
+        $this->assertTrue($rooms->redeem($room,'race',$other['attempt'],str_repeat('a',64)));
+        $this->assertTrue($rooms->finish($room,'race',[]));
+        $this->assertFalse($rooms->joinable(self::PEER,1,$other['player'],$room,self::ID,'race/1',true));
     }
 
     public function testReleasedFriendshipDoesNotReinstateASeat(): void

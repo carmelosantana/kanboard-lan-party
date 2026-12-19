@@ -15,20 +15,22 @@ final class PeerOutbox
             VALUES (?,?,?,?,?,?)', [$peer, $generation, $id, $op, json_encode($payload, JSON_THROW_ON_ERROR), $now]);
     }
 
-    public function onActivity(PeerTransport $transport, int $now): void
+    public function onActivity(PeerTransport $transport, int $now, ?string $operationId = null): void
     {
         try {
-            $this->drain([$transport, 'exchange'], $now, 1);
+            $this->drain([$transport, 'exchange'], $now, 1, $operationId);
         } catch (\Throwable) {
             // The lease expires even if delivery is interrupted. Local play stays available.
         }
     }
 
-    public function drain(callable $send, int $now, int $limit = 2): void
+    public function drain(callable $send, int $now, int $limit = 2, ?string $operationId = null): void
     {
         $where = ' WHERE peer=? AND generation=? AND operation_id=?';
-        $rows = $this->store->query('SELECT * FROM lanparty_outbox WHERE due_at>=0 AND due_at<=? ORDER BY due_at, operation_id LIMIT '
-            .max(1, min(10, $limit)), [$now])->fetchAll(PDO::FETCH_ASSOC);
+        $filter = $operationId === null ? '' : ' AND operation_id=?';
+        $rows = $this->store->query('SELECT * FROM lanparty_outbox WHERE due_at>=0 AND due_at<=?'.$filter
+            .' ORDER BY due_at, operation_id LIMIT '.max(1, min(10, $limit)),
+            $operationId === null ? [$now] : [$now,$operationId])->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as $row) {
             $key = [$row['peer'], $row['generation'], $row['operation_id']];
             if (!$this->store->query('UPDATE lanparty_outbox SET due_at=?'.$where.' AND due_at>=0 AND due_at<=?',

@@ -48,12 +48,16 @@ final class PilotEndpointTest extends Base
             $dir->map($peer,$slug,$id,[$slug.'/1','score/1','save/1']);
             $room = $rooms->create(2,$slug,$id,$slug.'/1','race',2);
             $this->assertNull($this->requestGame($room,'status')['state']);
-            $attempt = bin2hex(random_bytes(16));
-            $proof = bin2hex(random_bytes(32));
-            $reply = $sender->exchange(['peer'=>$host,'operation'=>'room.join','operation_id'=>$attempt,'generation'=>'gen',
-                'payload'=>json_encode(['room'=>$room,'player'=>str_repeat('b',64),'attempt'=>$attempt,
-                    'proof_hash'=>hash('sha256',$proof),'game_id'=>$id,'protocol'=>$slug.'/1'])]);
-            $this->assertTrue($reply['ok']);
+            $reserve = function ($player) use ($room,$sender,$host,$slug,$id) {
+                $attempt = bin2hex(random_bytes(16));
+                $proof = bin2hex(random_bytes(32));
+                $reply = $sender->exchange(['peer'=>$host,'operation'=>'room.join','operation_id'=>$attempt,'generation'=>'gen',
+                    'payload'=>json_encode(['room'=>$room,'player'=>str_repeat($player,64),'attempt'=>$attempt,
+                        'proof_hash'=>hash('sha256',$proof),'game_id'=>$id,'protocol'=>$slug.'/1'])]);
+                $this->assertTrue($reply['ok']);
+                return [$attempt,$proof];
+            };
+            [$attempt,$proof] = $reserve('b');
             $entry = $direct ? 'directEntry' : 'turnEntry';
             $this->post(compact('room','attempt','proof'));
             $c['response']->expects($this->once())->method('redirect')->with(
@@ -80,6 +84,17 @@ final class PilotEndpointTest extends Base
             if ($direct) {
                 $fields = ['attempt'=>$owner['consent']['attempt']];
                 $this->assertArrayHasKey('error',$this->requestGame($room,'move',$fields+['turn'=>'0','step'=>'3']));
+                $this->assertFalse($this->requestGame($room,'vote',$fields+['answer'=>'accept'])['consent']['authorized']);
+                $c['pilotSession']->admit($room,$slug,$attempt);
+                $this->assertSame('decline',$this->requestGame($room,'vote',$fields+['answer'=>'decline'])['consent']['closed']);
+                $this->assertSame(['owner:2'],$rooms->roster($room)['members']);
+                $c['pilotSession']->forget($room);
+                [$attempt,$proof] = $reserve('c');
+                $this->assertTrue($rooms->redeem($room,$slug,$attempt,$proof));
+                $owner = $this->requestGame($room,'status');
+                $this->assertNotSame($fields['attempt'],$owner['consent']['attempt']);
+                $this->assertSame(0,$owner['consent']['votes']);
+                $fields = ['attempt'=>$owner['consent']['attempt']];
                 $this->assertFalse($this->requestGame($room,'vote',$fields+['answer'=>'accept'])['consent']['authorized']);
                 $c['pilotSession']->admit($room,$slug,$attempt);
                 $this->assertTrue($this->requestGame($room,'vote',$fields+['answer'=>'accept'])['consent']['authorized']);

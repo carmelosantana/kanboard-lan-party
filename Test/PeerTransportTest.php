@@ -148,6 +148,16 @@ final class PeerTransportTest extends Base
         $this->assertSame('forbidden', $this->exchange(['nonce'=>'other'])['error']);
     }
 
+    public function testRoomInvitationGoesOutEvenWithOlderQueuedWork(): void
+    {
+        $box = new PeerOutbox($this->store);
+        $box->enqueue(self::A,'g1','games.list',[],'earlier',$this->now-1);
+        $box->enqueue(self::A,'g1','invite.send',[],'newinvite',$this->now);
+        $transport = new PeerTransport(self::B,fn () => ['ok'=>true]);
+        $box->onActivity($transport,$this->now,'newinvite');
+        $this->assertSame(['earlier'],$this->store->query('SELECT operation_id FROM lanparty_outbox')->fetchAll(PDO::FETCH_COLUMN));
+    }
+
     public function testTwoHostsPreserveResponseDataAndDeferDelivery(): void
     {
         $client = DB_DRIVER === 'sqlite' ? new PeerStore($this->peerDatabase()) : $this->store;

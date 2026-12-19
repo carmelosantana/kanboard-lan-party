@@ -170,6 +170,7 @@ final class RoomService extends RoomAvailability
                 || !$this->permitted($room,$row['peer'],$row['player_id'])
                 || $row['friendship'] !== (string) ($this->friends)($row['peer'],(int) $room['owner_id'],$row['player_id'])) {
                 $this->release($room,$row);
+                $room['started'] = 0;
                 ++$room['revision'];
                 continue;
             }
@@ -274,10 +275,10 @@ final class RoomService extends RoomAvailability
             || !preg_match('/^[a-f0-9]{64}$/D',$p['proof_hash'])) {
             return ['error'=>'forbidden'];
         }
+        $seats = $this->seats($room);
         if ($room['started']) {
             return ['error'=>'conflict'];
         }
-        $seats = $this->seats($room);
         foreach ($seats as $seat) {
             if ($seat['peer'] === $peer && $seat['player_id'] === $p['player']) {
                 return $seat['state'] === 'held' && $seat['attempt'] === $p['attempt'] && $seat['proof_hash'] === $p['proof_hash']
@@ -345,7 +346,7 @@ final class RoomService extends RoomAvailability
     {
         $this->store->query("UPDATE lanparty_room_members SET state='released',proof_hash=''
             WHERE room_id=? AND attempt=?",[$room['room_id'],$seat['attempt']]);
-        $this->store->query('UPDATE lanparty_rooms SET revision=revision+1 WHERE room_id=?',[$room['room_id']]);
+        $this->store->query('UPDATE lanparty_rooms SET started=0,revision=revision+1 WHERE room_id=?',[$room['room_id']]);
         if ($game = ($this->adapter)($room['slug'])) {
             ($game->release)($room,$seat);
         }

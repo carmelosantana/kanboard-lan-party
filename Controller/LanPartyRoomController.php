@@ -32,6 +32,7 @@ final class LanPartyRoomController extends BaseController
             if (!$rooms->close($user,$room)) {
                 throw new AccessForbiddenException();
             }
+            $this->lanpartyOutbox->onActivity($this->lanpartyTransport,time());
             $this->render($slug);
             return;
         }
@@ -75,10 +76,14 @@ final class LanPartyRoomController extends BaseController
                 $room = '';
                 break;
             case 'invite':
-                if (!in_array($room,$rooms->owned($user,$slug),true)
-                    || !$this->lanpartyInbox->send($peer,$user,$value('player'),$mapping+['room'=>$room])) {
+                if (!in_array($room,$rooms->owned($user,$slug),true)) {
                     throw new AccessForbiddenException();
                 }
+                $invite = $this->lanpartyInbox->send($peer,$user,$value('player'),$mapping+['room'=>$room]);
+                if (!$invite) {
+                    throw new AccessForbiddenException();
+                }
+                $this->lanpartyOutbox->onActivity($this->lanpartyTransport,time(),$invite);
                 break;
             default:
                 throw new AccessForbiddenException();
