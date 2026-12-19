@@ -10,6 +10,18 @@ trait EndpointHarness
 {
     private array $captured = [];
 
+    protected function tearDown(): void
+    {
+        // Release services that hold a raw PDO before Base recreates the PostgreSQL database.
+        foreach ($this->container->keys() as $service) {
+            if (str_starts_with((string) $service, 'lanparty')) {
+                unset($this->container[$service]);
+            }
+        }
+        parent::tearDown();
+        gc_collect_cycles();
+    }
+
     private function setUpEndpoints(): void
     {
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php'; // the schema for the suite's database

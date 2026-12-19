@@ -3,7 +3,7 @@ $escape = fn ($value) => $this->text->e($value);
 $label = fn ($key,...$args) => $escape(sprintf($copy[$key], ...$args));
 $back = ['plugin'=>'LanParty','slug'=>$slug];
 ?>
-<h2><?= $label('saves.heading') ?> · <?= $this->url->link($game['title'],'LauncherController','game',$back) ?></h2>
+<h2><?= $label('saves.heading') ?> · <?= $this->url->link($escape($game['title']),'LauncherController','game',$back) ?></h2>
 <p><?= $label('saves.intro') ?></p>
 <?php if (!$options): ?>
     <p><?= $label('saves.opt_in.disabled') ?></p>

@@ -5,8 +5,6 @@ use PDO;
 
 final class SaveSync
 {
-    public const FORMAT = 'save/1';
-
     public function __construct(
         private readonly PeerStore $store,
         private readonly PeerDirectory $directory,
@@ -15,12 +13,12 @@ final class SaveSync
     }
 
     // Called inside the existing transaction, including when a game saves offline.
-    public static function replace(PeerStore $store, int $user, string $slug, string $json): array
+    public static function replace(PeerStore $store, int $user, string $slug, string $json, ?int $savedAt = null): array
     {
         SaveModel::validate($slug, $json);
         $store->query('SELECT id FROM users WHERE id=?'.$store->lockClause(), [$user]);
         $key = [$user,$slug];
-        $time = time();
+        $time = $savedAt ?? time();
         $rev = bin2hex(random_bytes(16));
         $store->query('DELETE FROM lanparty_saves WHERE user_id=? AND game_slug=?', $key);
         $store->query('INSERT INTO lanparty_saves (user_id,game_slug,data,updated_at) VALUES (?,?,?,?)', [...$key,$json,$time]);
@@ -51,14 +49,15 @@ final class SaveSync
     {
         $link = $this->identity->active($peer, $user);
         $mapping = $this->directory->mappings($peer)[$slug] ?? null;
-        if (!$link || !$mapping || !in_array(self::FORMAT, $mapping['protocols'], true)) {
+        $formats = preg_grep('~^save/[1-9][0-9]{0,8}$~D', $mapping['protocols'] ?? []);
+        if (!$link || count($formats) !== 1) {
             return null;
         }
         $game = $mapping['game_id'];
         if ($requireGrant && !$this->identity->granted($peer,$user,$link['link_id'],'save',$game)) {
             return null;
         }
-        return ['link_id'=>$link['link_id'], 'game_id'=>$game, 'format'=>self::FORMAT, 'home'=>$link['home']];
+        return ['link_id'=>$link['link_id'], 'game_id'=>$game, 'format'=>reset($formats), 'home'=>$link['home']];
     }
 
     public function options(int $user, string $slug): array
@@ -84,16 +83,16 @@ final class SaveSync
     private function target(string $peer, array $payload): ?array
     {
         if (!is_string($payload['link_id'] ?? null) || !is_string($payload['game_id'] ?? null)
-            || ($payload['format'] ?? null) !== self::FORMAT) {
+            || !is_string($payload['format'] ?? null)) {
             return null;
         }
         $user = (int) ($this->identity->byLink($peer,$payload['link_id'])['user_id'] ?? 0);
-        $slug = $this->directory->resolve($peer,$payload['game_id'],self::FORMAT);
+        $slug = $this->directory->resolve($peer,$payload['game_id'],$payload['format']);
         if (!$user || !$slug) {
             return null;
         }
         $scope = $this->scope($peer,$user,$slug);
-        return $scope && $scope['home'] === $this->directory->origin && $payload['link_id'] === $scope['link_id']
+        return $scope && $scope['format'] === $payload['format'] && $scope['home'] === $this->directory->origin && $payload['link_id'] === $scope['link_id']
             ? [$user,$slug] : null;
     }
 
@@ -102,7 +101,7 @@ final class SaveSync
         $authorized = fn ($peer,$p) => $this->target($peer,$p) !== null;
         $dispatcher->registerRead('save.read', $authorized, function ($peer,$p) {
             [$user,$slug] = $this->target($peer,$p);
-            return ['ok'=>true,'format'=>self::FORMAT] + $this->snapshot($user,$slug,true);
+            return ['ok'=>true,'format'=>$p['format']] + $this->snapshot($user,$slug,true);
         });
         $dispatcher->register('save.write', $authorized, function ($peer,$p) {
             [$user,$slug] = $this->target($peer,$p);
@@ -110,13 +109,14 @@ final class SaveSync
             if (is_string($data) && strlen($data) > SaveModel::MAX_BYTES) {
                 return ['error'=>'too_large'];
             }
-            if (!is_string($data) || !json_validate($data)) {
+            if (!is_string($data) || !json_validate($data) || (isset($p['updated_at'])
+                && (!is_int($p['updated_at']) || $p['updated_at'] < 0 || $p['updated_at'] > time()+120))) {
                 return ['error'=>'bad_request'];
             }
             if ($this->snapshot($user,$slug,true)['revision'] !== ($p['base_revision'] ?? null)) {
                 return ['error'=>'conflict'];
             }
-            return ['ok'=>true] + self::replace($this->store,$user,$slug,$data);
+            return ['ok'=>true] + self::replace($this->store,$user,$slug,$data,$p['updated_at'] ?? null);
         });
     }
 
@@ -176,7 +176,8 @@ final class SaveSync
         if (isset($home['error'])) {
             return $home;
         }
-        if (($home['format'] ?? null) !== self::FORMAT || !is_int($home['updated_at'] ?? null)
+        if (($home['format'] ?? null) !== $scope['format'] || !is_int($home['updated_at'] ?? null)
+            || $home['updated_at'] < 0 || $home['updated_at'] > time()+120
             || !self::validRevision($home['revision'] ?? null) || !array_key_exists('data',$home)
             || ($home['revision'] === '0' ? $home['data'] !== null :
                 (!is_string($home['data']) || strlen($home['data']) > SaveModel::MAX_BYTES || !json_validate($home['data'])))) {
@@ -194,7 +195,7 @@ final class SaveSync
                 return ['error'=>'conflict'];
             }
             $written = $this->directory->request($peer,'save.write',$payload+[
-                'data'=>$local['data'],'base_revision'=>$home['revision'],
+                'data'=>$local['data'],'updated_at'=>$local['updated_at'],'base_revision'=>$home['revision'],
             ]);
             if (!self::validRevision($written['revision'] ?? null) || $written['revision'] === '0') {
                 return ['error'=>$written['error'] ?? 'bad_request'];
@@ -208,7 +209,7 @@ final class SaveSync
                 return ['error'=>'conflict'];
             }
             if (!$push && $local['data'] !== $home['data'] && $home['data'] !== null) {
-                $local = self::replace($this->store,$user,$slug,$home['data']);
+                $local = self::replace($this->store,$user,$slug,$home['data'],$home['updated_at']);
             }
             $key = [$scope['link_id'],$scope['game_id']];
             $this->store->query('DELETE FROM lanparty_save_cursors WHERE link_id=? AND game_id=?', $key);

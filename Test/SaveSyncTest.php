@@ -3,12 +3,51 @@ require_once 'tests/units/Base.php';
 require_once __DIR__.'/FederationHarness.php';
 
 use Kanboard\Plugin\LanParty\Model\{IdentityLink, PeerDirectory, PeerDispatcher, PeerStore, PeerTransport, SaveSync};
+require_once __DIR__.'/EndpointHarness.php';
 use Kanboard\Plugin\LanParty\Schema;
 use KanboardTests\units\Base;
 
 final class SaveSyncTest extends Base
 {
-    use FederationHarness;
+    use FederationHarness, EndpointHarness;
+
+    public function testLinkAndResolveThroughInstalledDriver(): void
+    {
+        $this->setUpEndpoints();
+        $host = 'https://a.example';
+        $peer = 'https://b.example';
+        $store = new PeerStore($this->container['db']->getConnection());
+        $store->enroll($peer,'generation');
+        $store->query('UPDATE lanparty_peers SET approved=1');
+        $dir = new PeerDirectory($store,$host,new PeerTransport($host),fn () => ['pop'=>[]]);
+        $dir->map($peer,'pop',self::GAME,['save/1']);
+        $identity = new IdentityLink($store,$dir);
+        $sync = new SaveSync($store,$dir,$identity);
+        $dispatcher = new PeerDispatcher($store,$host);
+        $identity->register($dispatcher);
+        $sync->register($dispatcher);
+        $transport = new PeerTransport($peer,fn ($to,$body) => $dispatcher->receive($peer,$body,time()));
+        $send = fn ($op,$data) => $transport->exchange(['peer'=>$host,'generation'=>'generation',
+            'operation'=>$op,'operation_id'=>bin2hex(random_bytes(16)),'payload'=>json_encode($data)]);
+        $session = ['id'=>2,'at'=>time(),'session'=>'home-session'];
+        $offer = $identity->begin($peer,$session);
+        $this->assertTrue($send('link.begin',['code'=>$offer['code'],'username'=>'river'])['ok']);
+        $this->assertTrue($identity->confirm($peer,$session,$offer['link_id']));
+        $this->assertTrue($send('link.confirm',['link_id'=>$offer['link_id']])['ok']);
+        $this->assertTrue($sync->allow($peer,2,'pop',true));
+        $scope = ['game_id'=>self::GAME,'link_id'=>$offer['link_id'],'format'=>'save/1'];
+        $this->assertSame('0',$send('save.read',$scope)['revision']);
+        $store->transaction(fn () => SaveSync::replace($store,2,'pop','{}'));
+        $edit = $scope + ['data'=>'[2]','updated_at'=>time()-500];
+        $this->assertSame('conflict',$send('save.write',$edit+['base_revision'=>'0'])['error']);
+        $latest = $send('save.read',$scope);
+        $this->assertSame('{}',$latest['data']);
+        $this->assertTrue($send('save.write',$edit+['base_revision'=>$latest['revision']])['ok']);
+        $resolved = $send('save.read',$scope);
+        $this->assertSame('[2]',$resolved['data']);
+        $this->assertSame($edit['updated_at'],$resolved['updated_at']);
+    }
+
     private const A = 'https://a.example';
     private const B = 'https://b.example';
     private const GAME = 'https://games.example/arcade';
@@ -19,6 +58,7 @@ final class SaveSyncTest extends Base
 
     public function testOverlappingChoicesHaveOnlyOneWinner(): void
     {
+        $this->pair();
         foreach ($this->nodes as $node) {
             $node['sync']->allow($node['peer'],1,$node['slug'],true);
         }
@@ -39,6 +79,7 @@ final class SaveSyncTest extends Base
 
     public function testRawBoundaryFormatAndAtomicDraft(): void
     {
+        $this->pair();
         $this->nodes[self::A]['sync']->allow(self::B,1,'pop',true);
         $dir = $this->nodes[self::B]['dir'];
         $payload = ['link_id'=>$this->link,'game_id'=>self::GAME,'format'=>'save/1','base_revision'=>'0'];
@@ -63,6 +104,7 @@ final class SaveSyncTest extends Base
 
     public function testOnlyOneResolutionCanCommitAndHomeCanWin(): void
     {
+        $this->pair();
         foreach ($this->nodes as $node) {
             $node['sync']->allow($node['peer'],1,$node['slug'],true);
         }
@@ -78,9 +120,8 @@ final class SaveSyncTest extends Base
         $this->assertSame('forbidden',$guest->sync(self::A,1,'ball')['error']);
     }
 
-    protected function setUp(): void
+    private function pair(): void
     {
-        parent::setUp();
         if (DB_DRIVER !== 'sqlite') {
             $this->markTestSkipped('Independent SQLite hosts');
         }
@@ -122,6 +163,21 @@ final class SaveSyncTest extends Base
         }
     }
 
+    public function testFormatIsSelectedPerGameAndBothHostsMustAgree(): void
+    {
+        $this->pair();
+        foreach ($this->nodes as $node) {
+            $node['dir']->map($node['peer'],$node['slug'],self::GAME,['race/1','save/2']);
+            $this->assertTrue($node['sync']->allow($node['peer'],1,$node['slug'],true));
+        }
+        $guest = $this->nodes[self::B];
+        $this->edit(self::A,'{}');
+        $this->assertTrue($guest['sync']->sync(self::A,1,'ball')['ok']);
+        $guest['dir']->map(self::A,'ball',self::GAME,['save/1']);
+        $this->assertSame('forbidden',$guest['sync']->sync(self::A,1,'ball')['error']);
+        $this->assertSame('{}',$this->data(self::B));
+    }
+
     private function edit(string $origin, string $json): void
     {
         $node = $this->nodes[$origin];
@@ -135,6 +191,7 @@ final class SaveSyncTest extends Base
 
     public function testGrantOfflineConflictAndStaleChoice(): void
     {
+        $this->pair();
         $home = $this->nodes[self::A]['sync'];
         $guest = $this->nodes[self::B]['sync'];
         $this->edit(self::A,'{"a":1}');
