@@ -1,0 +1,77 @@
+<?php
+namespace Kanboard\Plugin\LanParty\Model;
+
+use JsonException;
+
+final class PeerDispatcher
+{
+    public const MAX_BYTES = 524288;
+    private array $handlers = [];
+
+    public function __construct(private readonly PeerStore $store, private readonly string $origin)
+    {
+    }
+
+    public function register(string $operation, callable $authorize, callable $apply): void
+    {
+        $this->handlers[$operation] = [$authorize, $apply];
+    }
+
+    public function receive(string $identity, string $body, int $now): array
+    {
+        if (strlen($body) > self::MAX_BYTES) {
+            return ['error' => 'too_large'];
+        }
+        try {
+            $message = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return ['error' => 'bad_request'];
+        }
+        if (!is_array($message) || count($message) !== 9 || ($message['version'] ?? null) !== 1
+            || !is_array($message['payload'] ?? null) || !is_int($message['expires_at'] ?? null)) {
+            return ['error' => 'bad_request'];
+        }
+        foreach (['operation', 'operation_id', 'generation', 'nonce'] as $name) {
+            if (!is_string($message[$name] ?? null) || !preg_match('/^[a-zA-Z0-9_.-]{1,64}$/D', $message[$name])) {
+                return ['error' => 'bad_request'];
+            }
+        }
+        $op = $message['operation'];
+        if (!PeerTransport::validOrigin($identity) || !PeerTransport::validOrigin($this->origin)
+            || ($message['sender'] ?? null) !== $identity || ($message['recipient'] ?? null) !== $this->origin
+            || $message['expires_at'] <= $now || $message['expires_at'] > $now + 120 || !isset($this->handlers[$op])) {
+            return ['error' => 'forbidden'];
+        }
+        return $this->store->transaction(function () use ($message, $identity, $now, $op) {
+            $key = [$identity, $message['generation']];
+            $peer = $this->store->lockPeer($identity);
+            [$authorize, $apply] = $this->handlers[$op];
+            $payload = $message['payload'];
+            if (!$peer || $peer['generation'] !== $key[1] || $peer['revoked']
+                || (!$peer['approved'] && !in_array($op, ['peer.approve', 'peer.revoke'], true))
+                || !$authorize($identity, $payload)) {
+                return ['error' => 'forbidden'];
+            }
+            $this->store->query('DELETE FROM lanparty_nonces WHERE peer=? AND expires_at<=?', [$identity, $now]);
+            $nonceKey = [...$key, $message['nonce']];
+            if ($this->store->query('SELECT 1 FROM lanparty_nonces WHERE peer=? AND generation=? AND nonce=?', $nonceKey)->fetchColumn()) {
+                return ['error' => 'replay'];
+            }
+            $this->store->query('INSERT INTO lanparty_nonces (peer,generation,nonce,expires_at) VALUES (?,?,?,?)',
+                [...$nonceKey, $message['expires_at']]);
+            $id = [...$key, $message['operation_id']];
+            $hash = hash('sha256', json_encode([$op, $payload], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+            $receipt = $this->store->query('SELECT request_hash,result_json FROM lanparty_receipts
+                WHERE peer=? AND generation=? AND operation_id=?', $id)->fetch(\PDO::FETCH_ASSOC);
+            if ($receipt) {
+                return $hash === $receipt['request_hash']
+                    ? json_decode($receipt['result_json'], true, 64, JSON_THROW_ON_ERROR)
+                    : ['error' => 'conflict'];
+            }
+            $result = $apply($identity, $payload);
+            $this->store->query('INSERT INTO lanparty_receipts (peer,generation,operation_id,request_hash,result_json)
+                VALUES (?,?,?,?,?)', [...$id, $hash, json_encode($result, JSON_THROW_ON_ERROR)]);
+            return $result;
+        });
+    }
+}

@@ -6,6 +6,10 @@ use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\LanParty\Api\LanPartyProcedure;
 use Kanboard\Plugin\LanParty\Helper\LanPartyKitHelper;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
+use Kanboard\Plugin\LanParty\Model\PeerStore;
+use Kanboard\Plugin\LanParty\Model\PeerDispatcher;
+use Kanboard\Plugin\LanParty\Model\PeerTransport;
+use Kanboard\Plugin\LanParty\Model\PeerOutbox;
 use Kanboard\Plugin\LanParty\Model\ScoreService;
 
 class Plugin extends Base
@@ -65,6 +69,16 @@ class Plugin extends Base
             'route' => ['LauncherController', 'index', 'plugin' => 'LanParty'],
             'keywords' => ['games', 'arcade', 'play', 'high scores', 'leaderboard'],
         ]]);
+
+        $this->container['lanpartyPeers'] = fn ($c) => new PeerStore($c['db']->getConnection());
+        $this->container['lanpartyTransport'] = fn () => new PeerTransport((string) getenv('LANPARTY_ORIGIN'));
+        $this->container['lanpartyOutbox'] = fn ($c) => new PeerOutbox($c['lanpartyPeers']);
+        $this->container['lanpartyDispatcher'] = function ($c) {
+            $dispatcher = new PeerDispatcher($c['lanpartyPeers'], (string) getenv('LANPARTY_ORIGIN'));
+            return $dispatcher;
+        };
+        $this->route->addRoute('lanparty/federation/v1/exchange', 'LanPartyPeerController', 'exchange', 'LanParty');
+        $this->applicationAccessMap->add('LanPartyPeerController', 'exchange', Role::APP_PUBLIC);
 
         // JSON endpoints for the game bridge (frozen paths).
         $this->route->addRoute('lanparty/score', 'ScoreController', 'submit', 'LanParty');
