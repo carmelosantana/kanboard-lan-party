@@ -11,6 +11,13 @@ final class PeerEndpointTest extends Base
 {
     use EndpointHarness;
 
+    public function testTemporaryScoreRateLimitCanRetry(): void
+    {
+        $this->assertSame(429,\Kanboard\Plugin\LanParty\Model\PeerDispatcher::status(['error'=>'rate_limited']));
+        $this->assertSame(400,\Kanboard\Plugin\LanParty\Model\PeerDispatcher::status(['error'=>'bad_request']));
+        $this->assertSame(200,\Kanboard\Plugin\LanParty\Model\PeerDispatcher::status(['ok'=>true]));
+    }
+
     public function testOnlyExchangeIsPublicAndSessionHeadersCannotReplaceTls(): void
     {
         (new Plugin($this->container))->initialize();

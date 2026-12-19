@@ -12,6 +12,7 @@ final class PeerDirectory
         public readonly string $origin,
         private readonly PeerTransport $transport,
         private readonly Closure $games,
+        private readonly ?Closure $changed = null,
     ) {
     }
 
@@ -86,6 +87,9 @@ final class PeerDirectory
     {
         $this->store->query('UPDATE lanparty_peers SET revoked=1, approved=0 WHERE peer=?', [$peer]);
         $this->store->query('DELETE FROM lanparty_peer_games WHERE peer=?', [$peer]);
+        if ($this->changed) {
+            ($this->changed)($peer, null);
+        }
         $this->store->query("DELETE FROM lanparty_outbox WHERE peer=? AND operation<>'peer.revoke'", [$peer]);
     }
 
@@ -152,13 +156,16 @@ final class PeerDirectory
             if (!$row || !$row['approved'] || $row['revoked']) {
                 throw new InvalidArgumentException();
             }
-            $this->store->query('DELETE FROM lanparty_peer_games WHERE peer=? AND slug=?', [$peer, $slug]);
+            $previous = $this->store->query('DELETE FROM lanparty_peer_games WHERE peer=? AND slug=?', [$peer, $slug]);
             if ($id !== '') {
                 if ($this->store->query('SELECT 1 FROM lanparty_peer_games WHERE peer=? AND game_id=?', [$peer,$id])->fetchColumn()) {
                     throw new InvalidArgumentException();
                 }
                 $this->store->query('INSERT INTO lanparty_peer_games (peer,slug,game_id,protocols) VALUES (?,?,?,?)',
                     [$peer,$slug,$id,json_encode($protocols, JSON_THROW_ON_ERROR)]);
+            }
+            if ($previous->rowCount() && $this->changed) {
+                ($this->changed)($peer,$slug);
             }
         });
     }

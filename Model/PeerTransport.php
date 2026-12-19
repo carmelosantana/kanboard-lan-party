@@ -62,7 +62,7 @@ final class PeerTransport
             $status = curl_getinfo($client, CURLINFO_RESPONSE_CODE);
             if ($status !== 200) {
                 return ['error'=>match ($status) {
-                    400 => 'bad_request', 413 => 'too_large', 409 => 'conflict', default => 'unavailable',
+                    400 => 'bad_request', 403 => 'forbidden', 413 => 'too_large', 409 => 'conflict', default => 'unavailable',
                 }];
             }
             $reply = json_decode($response, true, 64, JSON_THROW_ON_ERROR);

@@ -35,6 +35,7 @@ class ScoreServiceTest extends Base
                 'max' => 100, 'order' => 'low', 'ruleset' => '1',
                 'modes' => [['id' => 'hard', 'label' => 'Hard'], ['id' => 'easy', 'label' => 'Easy']],
             ]]],
+            ['shared', ['slug'=>'shared','scoring'=>['shared'=>true,'order'=>'high','ruleset'=>'1']]],
             ['unbounded', ['slug' => 'unbounded']],
         ]);
         $this->container['gameRegistry'] = $registry;
@@ -315,5 +316,35 @@ class ScoreServiceTest extends Base
             $scores->record('deal', 2, 20, $board + ['run_ref' => 'worse'])
         );
         $this->assertSame(101, $scores->record('unbounded', 2, 101, ['run_ref' => 'first'])['best']);
+    }
+
+    public function testFailedPublicationRollsBackTheServerRunAndSkipsIneligibleRuns(): void
+    {
+        $c = $this->container;
+        $pdo = $c['db']->getConnection();
+        $c['lanpartySharedBoard'] = new class($pdo) {
+            public function __construct(private PDO $pdo) {}
+            public function record(array $row): void
+            {
+                if (!$this->pdo->inTransaction()) {
+                    throw new LogicException('Publication escaped the score transaction');
+                }
+                throw new RuntimeException('Outbox write failed');
+            }
+        };
+        $scores = new ScoreService($c,$this->agents);
+        $scores->record('arcade',2,1,['run_ref'=>'private']);
+        $this->assertSame(1,(int) $this->row('private')['score']);
+        try {
+            $scores->record('shared',2,2,['run_ref'=>'atomic']);
+            $this->fail('Publication must run before commit');
+        } catch (RuntimeException $error) {
+            $this->assertSame('Outbox write failed',$error->getMessage());
+        }
+        $this->assertFalse($pdo->inTransaction());
+        $this->assertFalse($c['db']->table('lanparty_scores')->eq('run_ref','atomic')->exists());
+        $scores->record('shared',2,3,['run_ref'=>'ineligible','eligible'=>false]);
+        $this->assertSame(0,(int) $this->row('ineligible')['eligible']);
+        unset($c['lanpartySharedBoard']);
     }
 }

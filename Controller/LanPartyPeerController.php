@@ -29,8 +29,6 @@ final class LanPartyPeerController extends BaseController
             $this->response->json(['error'=>'unavailable'], 503);
             return;
         }
-        $this->response->json($result, match ($result['error'] ?? null) {
-            null => 200, 'forbidden' => 403, 'too_large' => 413, 'conflict', 'replay' => 409, default => 400,
-        });
+        $this->response->json($result, PeerDispatcher::status($result));
     }
 }

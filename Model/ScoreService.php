@@ -89,7 +89,7 @@ class ScoreService extends Base
         $pdo = $this->db->getConnection();
         $pdo->beginTransaction();
         try {
-            $this->insertRow([
+            $row = [
                 'game_slug' => $game,
                 'user_id' => $userId,
                 'score' => $score,
@@ -101,7 +101,11 @@ class ScoreService extends Base
                 'level' => $level,
                 'meta' => $meta,
                 'created_at' => $finishedAt,
-            ] + $player);
+            ] + $player;
+            $this->insertRow($row);
+            if ($row['eligible'] && ($scoring['shared'] ?? false) === true && isset($this->container['lanpartySharedBoard'])) {
+                $this->lanpartySharedBoard->record($row, $opts['attestation'] ?? null);
+            }
 
             $result = $this->rankedResult($manifest, $userId, $mode, $season, $list);
             $pdo->commit();

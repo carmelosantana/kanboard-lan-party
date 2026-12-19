@@ -32,6 +32,11 @@ final class LanPartyIdentityController extends BaseController
             return is_string($value) ? trim($value) : '';
         };
         $command = $input('command');
+        if ($command === 'score.allow') {
+            $ok = $this->lanpartySharedBoard->allow($this->userSession->getId(), $input('game_id'), $input('enabled') === '1');
+            $this->render($auth, '', null, $ok ? null : 'federation.error.stale_revision');
+            return;
+        }
         $peer = $input('peer');
         $id = $input('link_id');
         $links = $this->lanpartyIdentity;
@@ -65,8 +70,10 @@ final class LanPartyIdentityController extends BaseController
             ];
         }
         $csrf = $this->token->getReusableCSRFToken();
+        $sharing = isset($this->container['lanpartySharedBoard'])
+            ? $this->lanpartySharedBoard->options($this->userSession->getId()) : [];
         $notice = $message ? sprintf($copy[$message], $peer) : null;
         $this->response->html($this->helper->layout->app('LanParty:launcher/identity',
-            ['title'=>$copy['identity.heading']] + compact('copy','origin','hosts','auth','csrf','notice')));
+            ['title'=>$copy['identity.heading']] + compact('copy','origin','hosts','auth','csrf','notice','sharing')));
     }
 }

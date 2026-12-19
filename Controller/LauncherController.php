@@ -47,12 +47,20 @@ class LauncherController extends BaseController
         if ($game === null) {
             throw new PageNotFoundException();
         }
+        $invite = $this->request->getStringParam('invite');
+        $offer = $invite !== '' && getenv('LANPARTY_ORIGIN')
+            ? $this->lanpartyInbox->challenge($this->userSession->getId(),$game['slug'],$invite) : null;
         if (! empty($game['launch_out'])) {
             $launch = $game['launch'];
+            $params = ['plugin'=>$launch['plugin']];
+            if ($offer) {
+                $params['invite'] = $invite;
+                $params += array_intersect_key($offer,array_flip(['mode','level','seed','ruleset','deadline']));
+            }
             $this->render('LanParty:launcher/game', [
                 'title' => $game['title'],
                 'game' => $game,
-                'launch' => $this->helper->url->href($launch['controller'], $launch['action'], ['plugin' => $launch['plugin']]),
+                'launch' => $this->helper->url->href($launch['controller'], $launch['action'], $params),
                 'board' => $this->scoreBoard($game),
                 'challenge' => null,
                 'run' => null,
@@ -63,10 +71,10 @@ class LauncherController extends BaseController
         $slug = $game['slug'];
         $endpoint = fn (string $controller, string $action, array $params = []) =>
             $this->helper->url->to($controller, $action, $params + ['plugin' => 'LanParty']);
-        $challenge = $this->challenge($scores, $game);
-        $boardContext = $challenge === null ? [] : [
+        $challenge = $offer ? ['name'=>null,'best'=>null]+$offer : $this->challenge($scores, $game);
+        $boardContext = $offer ? ['invite'=>$invite] : ($challenge === null ? [] : [
             'level' => $challenge['level'], 'seed' => $challenge['seed'], 'from' => $this->request->getIntegerParam('from'),
-        ];
+        ]);
 
         $this->render('LanParty:launcher/game', [
             'title' => $game['title'],
@@ -141,6 +149,13 @@ class LauncherController extends BaseController
         }
         if ($loadHost) {
             $this->hook->on('template:layout:js', ['template' => 'plugins/LanParty/Assets/js/lanparty-host.js']);
+            if (getenv('LANPARTY_ORIGIN') && isset($params['game'])) {
+                $prefs = $this->lanpartyInbox->preferences($this->userSession->getId());
+                if ($prefs['enabled'] && !$prefs['hidden']) {
+                    $params['social'] = $this->helper->url->href('LanPartySocialController','update',['plugin'=>'LanParty']);
+                    $this->hook->on('template:layout:js', ['template'=>'plugins/LanParty/Assets/js/lanparty-social.js']);
+                }
+            }
         }
         $this->response->html($this->helper->layout->app($template, $params));
     }

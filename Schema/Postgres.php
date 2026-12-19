@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\LanParty\Schema;
 
-const VERSION = 6;
+const VERSION = 9;
 
 function version_1($pdo)
 {
@@ -124,4 +124,22 @@ function version_6($pdo)
 {
     require_once __DIR__.'/SaveSync.php';
     createSaveSyncTables($pdo);
+}
+
+function version_7($pdo)
+{
+    require_once __DIR__.'/SharedBoard.php';
+    createSharedBoardTables($pdo);
+}
+
+function version_8($pdo)
+{
+    require_once __DIR__.'/Social.php';
+    createSocialTables($pdo);
+}
+
+function version_9($pdo)
+{
+    require_once __DIR__.'/Rooms.php';
+    createRoomTables($pdo);
 }

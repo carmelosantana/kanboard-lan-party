@@ -44,7 +44,57 @@ $label = fn ($name) => $escape($copy[$name]);
             <strong><?= $escape($slug) ?></strong>
             <label><?= $label('peers.games.field.publisher_id') ?><input type="url" name="game_id" value="<?= $escape($entry['game_id'] ?? '') ?>"></label>
             <label><?= $label('peers.games.field.protocols') ?><input type="text" name="protocols" value="<?= $escape(implode(', ', $entry['protocols'] ?? [])) ?>"></label>
+            <?php if (!empty($game['scoring']['shared'])): ?>
+                <p><?= $label('scores.shared.heading') ?> · <code>score/1</code></p>
+            <?php endif ?>
             <button class="btn" name="command" value="map"><?= t('Save') ?></button>
         </form>
     <?php endforeach ?>
+    <?php if (!empty($verifiers[$origin])): ?>
+        <h4><?= $label('scores.verifier.heading') ?></h4>
+        <p><?= $label('scores.verifier.intro') ?></p>
+        <?php foreach ($verifiers[$origin] as $id=>$policy): ?>
+            <form action="<?= $action ?>" method="post">
+                <?= $this->form->csrf() ?>
+                <input type="hidden" name="origin" value="<?= $escape($origin) ?>">
+                <input type="hidden" name="game_id" value="<?= $escape($id) ?>">
+                <input type="hidden" name="ruleset" value="<?= $escape($policy['ruleset']) ?>">
+                <input type="hidden" name="enabled" value="<?= $policy['approved'] ? 0 : 1 ?>">
+                <p><?= $escape($id) ?> · <?= t('Ruleset') ?> <?= $escape($policy['ruleset']) ?></p>
+                <button class="btn" name="command" value="score.verifier">
+                    <?= $label($policy['approved'] ? 'scores.verifier.revoke' : 'scores.verifier.approve') ?>
+                </button>
+            </form>
+        <?php endforeach ?>
+    <?php endif ?>
 <?php endforeach ?>
+<?php if ($runs): ?>
+    <h3><?= $label('scores.shared.heading') ?></h3>
+    <?php foreach ($runs as $run): ?>
+        <details>
+            <summary>
+                <?php if ($run['reported_by'] !== null): ?><strong><?= $escape($copy['scores.moderation.reported'] ?? t('Reported')) ?></strong><?php endif ?>
+                <?= $escape($run['name']) ?> · <?= (int) $run['score'] ?> · <?= $escape($run['origin']) ?> · <?= $escape($run['run_ref']) ?>
+            </summary>
+            <p><?= $escape($run['game_id']) ?> · <?= t('Ruleset') ?> <?= $escape($run['ruleset']) ?>
+                · <?= $escape($run['mode']) ?> · <?= $escape($run['list']) ?> · <?= gmdate('c', (int) $run['finished_at']) ?></p>
+            <?php if ($run['issuer']): ?>
+                <p><?= $escape($run['issuer']) ?> · <?= $escape($run['attested_game']) ?> · <?= $escape($run['attested_ruleset']) ?>
+                    · <?= $escape($run['evidence_ref']) ?></p>
+            <?php endif ?>
+            <form action="<?= $action ?>" method="post">
+                <?= $this->form->csrf() ?>
+                <input type="hidden" name="run_id" value="<?= $escape($run['id']) ?>">
+                <?php if ($run['board_evidence'] !== null): ?>
+                    <p><?= $label('scores.shared.badge.verified') ?> · <?= $escape($run['board_evidence']) ?></p>
+                <?php else: ?>
+                    <label><?= $escape($copy['scores.moderation.evidence'] ?? t('Evidence reference')) ?>
+                        <input name="evidence_ref" maxlength="255" required>
+                    </label>
+                    <button class="btn" name="command" value="score.verify"><?= $escape($copy['scores.moderation.verify'] ?? t('Confirm board verification')) ?></button>
+                <?php endif ?>
+                <button class="btn btn-red" name="command" value="score.delist" formnovalidate><?= $label('scores.moderation.delist') ?></button>
+            </form>
+        </details>
+    <?php endforeach ?>
+<?php endif ?>

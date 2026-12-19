@@ -29,7 +29,46 @@
 <div class="lp-launcher">
     <nav class="margin-bottom">
         <?= $this->url->icon('arrow-left', t('LAN Party'), 'LauncherController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
+        <?php if (isset($shared)): ?>
+            <?= $this->url->link(t('Scores'), 'ScoresController', 'index', ['plugin'=>'LanParty'], false, 'btn') ?>
+            <?= $this->url->link($copy['identity.heading'], 'LanPartyIdentityController', 'index', ['plugin'=>'LanParty'], false, 'btn') ?>
+        <?php elseif (isset($sharedTitle)): ?>
+            <?= $this->url->link($sharedTitle, 'ScoresController', 'index', ['plugin'=>'LanParty','shared'=>1], false, 'btn') ?>
+        <?php endif ?>
     </nav>
+    <?php if (isset($shared)): ?>
+        <?php $escape = fn ($value) => $this->text->e($value); ?>
+        <h2><?= $escape($copy['scores.shared.heading']) ?></h2>
+        <p><?= $escape($copy['scores.shared.intro']) ?> <?= $escape($copy['scores.shared.browser_local_note']) ?></p>
+        <?php foreach ($shared as $board): ?>
+            <h3><?= $escape($board['title']) ?> · <?= $board['list'] === 'bots' ? t('Bots') : t('Humans') ?>
+                <?= $escape($board['label']) ?> · <?= $escape($board['ruleset']) ?></h3>
+            <small><?= $escape($board['game_id']) ?></small>
+            <?php if (!$board['rows']): ?>
+                <p><?= t('No scores yet') ?></p>
+            <?php else: ?>
+                <table>
+                    <caption><?= $escape($board['unit']) ?></caption>
+                    <?php foreach ($board['rows'] as $row): ?>
+                        <tr>
+                            <td><?= $row['rank'] ?></td>
+                            <td><?= $escape($row['name']) ?></td>
+                            <td><?= $row['score'] ?></td>
+                            <td><?= $escape(sprintf($copy['scores.shared.reported_by'], $row['origin'])) ?></td>
+                            <td><?= $escape($copy[$row['verified'] ? 'scores.shared.badge.verified' : 'scores.shared.badge.server_reported']) ?></td>
+                            <td>
+                                <form method="post" action="<?= $this->url->href('ScoresController', 'index', ['plugin'=>'LanParty']) ?>">
+                                    <input type="hidden" name="csrf_token" value="<?= $escape($csrf) ?>">
+                                    <input type="hidden" name="run_id" value="<?= $escape($row['id']) ?>">
+                                    <button class="btn" name="command" value="score.abuse"><?= $escape($copy['scores.moderation.report_abuse']) ?></button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach ?>
+                </table>
+            <?php endif ?>
+        <?php endforeach ?>
+    <?php else: ?>
     <section>
         <h2><?= t('Current season') ?></h2>
         <?php $renderBoards($boards); ?>
@@ -44,5 +83,6 @@
                 </section>
             <?php endforeach ?>
         </section>
+    <?php endif ?>
     <?php endif ?>
 </div>

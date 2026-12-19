@@ -11,6 +11,22 @@ use KanboardTests\units\Base;
 final class PeerDirectoryTest extends Base
 {
     use FederationHarness, EndpointHarness;
+    public function testMappingAndPeerRemovalNotifyRoomAuthorityBeforeCommit(): void
+    {
+        $this->setUpEndpoints();
+        $store = new PeerStore($this->container['db']->getConnection());
+        $peer = 'https://b.example';
+        $store->enroll($peer,'gen');
+        $store->query('UPDATE lanparty_peers SET approved=1');
+        $events = [];
+        $directory = new PeerDirectory($store,'https://a.example',new PeerTransport('https://a.example'),
+            fn () => ['race'=>[]],function ($origin,$slug) use (&$events) { $events[] = [$origin,$slug]; });
+        $directory->map($peer,'race','https://studio.example/game',['race/1']);
+        $directory->map($peer,'race','',[]);
+        $directory->revoke($peer,time());
+        $this->assertSame([[$peer,'race'],[$peer,null]],$events);
+    }
+
     public function testApprovalRequiresVerificationAndShowsOutboxStatus(): void
     {
         (new \Kanboard\Plugin\LanParty\Plugin($this->container))->initialize();

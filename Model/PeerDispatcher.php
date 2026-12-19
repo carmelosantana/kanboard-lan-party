@@ -22,6 +22,14 @@ final class PeerDispatcher
         $this->handlers[$operation] = [$authorize, $read, true];
     }
 
+    public static function status(array $result): int
+    {
+        return match ($result['error'] ?? null) {
+            null => 200, 'forbidden' => 403, 'too_large' => 413, 'conflict', 'replay' => 409,
+            'rate_limited' => 429, 'unavailable' => 503, default => 400,
+        };
+    }
+
     public function receive(string $identity, string $body, int $now): array
     {
         if (strlen($body) > self::MAX_BYTES) {

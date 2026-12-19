@@ -63,6 +63,9 @@ class GameRegistry extends Base
         }
         $disabled = array_values(array_diff($this->disabledSlugs(), [$slug]));
         if (! $on) {
+            if (getenv('LANPARTY_ORIGIN') && isset($this->container['lanpartyRooms'])) {
+                $this->lanpartyRooms->disableGame($slug);
+            }
             $disabled[] = $slug;
         }
         $this->configModel->save([self::CONFIG_DISABLED => implode(',', $disabled)]);

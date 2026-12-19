@@ -2,6 +2,7 @@
 namespace Kanboard\Plugin\LanParty\Controller;
 
 use Kanboard\Controller\BaseController;
+use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Plugin\LanParty\Model\EventModel;
 
 class ScoresController extends BaseController
@@ -12,6 +13,24 @@ class ScoresController extends BaseController
 
     public function index(): void
     {
+        $copy = require __DIR__.'/../Locale/en_US/federation.php';
+        $games = isset($this->container['lanpartySharedBoard']) ? $this->lanpartySharedBoard->games() : [];
+        if ($this->request->isPost()) {
+            $this->checkReusableCSRFParam();
+            $id = $this->request->getRawValue('run_id');
+            if (!$games || !$this->userSession->getId() || $this->request->getRawValue('command') !== 'score.abuse'
+                || !is_string($id) || !preg_match('/^[a-f0-9]{64}$/D', $id)) {
+                throw new AccessForbiddenException();
+            }
+            $this->lanpartySharedBoard->reportAbuse($id, $this->userSession->getId());
+        }
+        if ($games && ($this->request->isPost() || $this->request->getIntegerParam('shared') === 1)) {
+            $this->render('LanParty:launcher/scores', [
+                'title'=>$copy['scores.shared.heading'], 'copy'=>$copy,
+                'shared'=>$this->lanpartySharedBoard->standings(), 'csrf'=>$this->token->getReusableCSRFToken(),
+            ]);
+            return;
+        }
         $scores = $this->lanpartyScores;
         $boards = [];
         foreach ($this->gameRegistry->all() as $slug => $game) {
@@ -43,7 +62,8 @@ class ScoresController extends BaseController
             $events[] = ['title' => $event['title'], 'boards' => $eventBoards];
         }
 
-        $this->render('LanParty:launcher/scores', ['title' => t('Scores'), 'boards' => $boards, 'events' => $events]);
+        $this->render('LanParty:launcher/scores', ['title' => t('Scores'), 'boards' => $boards, 'events' => $events,
+            'sharedTitle'=>$games ? $copy['scores.shared.heading'] : null]);
     }
 
     private function render(string $template, array $params): void

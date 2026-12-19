@@ -3,6 +3,10 @@
         <?= $this->url->link(t('Scores'), 'ScoresController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
         <?php $federation = require __DIR__.'/../../Locale/en_US/federation.php' ?>
         <?= $this->url->link($this->text->e($federation['identity.heading']), 'LanPartyIdentityController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
+        <?php if (getenv('LANPARTY_ORIGIN')): ?>
+            <?= $this->url->link($this->text->e($federation['social.friends.heading'].' · '.$federation['social.inbox.heading']),
+                'LanPartySocialController','index',['plugin'=>'LanParty'],false,'btn') ?>
+        <?php endif ?>
     </nav>
 <?php if ($hero === null): ?>
     <?= $this->lanpartyKit->empty(t('No games installed'), '') ?>

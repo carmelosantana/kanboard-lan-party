@@ -18,6 +18,11 @@ final class PeerStore
         return $stmt;
     }
 
+    public function inTransaction(): bool
+    {
+        return $this->db->inTransaction();
+    }
+
     public function transaction(callable $write): mixed
     {
         $this->db->beginTransaction();

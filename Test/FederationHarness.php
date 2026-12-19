@@ -14,6 +14,9 @@ trait FederationHarness
         Schema\version_4($db);
         Schema\version_5($db);
         Schema\version_6($db);
+        Schema\version_7($db);
+        Schema\version_8($db);
+        Schema\version_9($db);
         return $db;
     }
 

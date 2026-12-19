@@ -20,7 +20,7 @@ class FederationSchemaTest extends Base
         $db->exec("INSERT INTO lanparty_scores (game_slug,user_id,score,created_at) VALUES ('pop',1,90,1)");
         $db->exec("INSERT INTO lanparty_saves (game_slug,user_id,data,updated_at) VALUES ('pop',1,'{}',1)");
         $db->exec("INSERT INTO lanparty_runs (game_slug,user_id,token_hash,issued_at) VALUES ('pop',1,'abc',1)");
-        $this->assertSame(6, Schema\VERSION);
+        $this->assertSame(9, Schema\VERSION);
         Schema\version_4($db);
         $store = new PeerStore($db);
         $store->enroll('https://b.example', 'g1');
@@ -38,6 +38,13 @@ class FederationSchemaTest extends Base
         Schema\version_6($db);
         $this->assertSame('rev', trim($db->query('SELECT revision FROM lanparty_save_versions')->fetchColumn()));
         $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM lanparty_save_cursors')->fetchColumn());
+        foreach ([7=>'shared_results',8=>'friends',9=>'rooms'] as $version=>$table) {
+            $migration = 'Kanboard\\Plugin\\LanParty\\Schema\\version_'.$version;
+            $migration($db);
+            $migration($db);
+            $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM lanparty_$table")->fetchColumn());
+            $this->assertSame('stable', trim($db->query('SELECT player_id FROM lanparty_home_players')->fetchColumn()));
+        }
         foreach (['scores' => 'score', 'saves' => 'data', 'runs' => 'token_hash'] as $table => $field) {
             $this->assertSame(['scores'=>'90','saves'=>'{}','runs'=>'abc'][$table],
                 trim((string) $db->query("SELECT $field FROM lanparty_$table")->fetchColumn()));

@@ -17,6 +17,21 @@ $label = fn ($key, ...$args) => $escape(sprintf($copy[$key], ...$args));
     <?php elseif (!$auth): ?>
         <p><?= $label('identity.link.expired') ?></p>
     <?php endif ?>
+    <?php if ($sharing): ?>
+        <h3><?= $label('scores.shared.heading') ?></h3>
+        <p><?= $label('scores.shared.browser_local_note') ?></p>
+        <?php foreach ($sharing as $gameId=>$option): ?>
+            <form action="<?= $action ?>" method="post">
+                <input type="hidden" name="csrf_token" value="<?= $escape($csrf) ?>">
+                <input type="hidden" name="game_id" value="<?= $escape($gameId) ?>">
+                <label><input type="checkbox" name="enabled" value="1" <?= $option['enabled'] ? 'checked' : '' ?>>
+                    <?= $label('scores.shared.opt_in.label', $option['title']) ?></label>
+                <p><?= $escape($gameId) ?> · <?= $escape(implode(', ', $option['peers'])) ?></p>
+                <?php if (!$option['enabled']): ?><p><?= $label('scores.shared.opt_out.notice') ?></p><?php endif ?>
+                <button class="btn" name="command" value="score.allow"><?= t('Save') ?></button>
+            </form>
+        <?php endforeach ?>
+    <?php endif ?>
     <?php foreach ($hosts as $host => ['active'=>$active, 'pending'=>$pending, 'code'=>$code]): ?>
         <h3><?= $escape($host) ?></h3>
         <?php if ($active): ?>
