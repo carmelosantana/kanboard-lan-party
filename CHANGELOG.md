@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Replaying an upgrade now keeps the names, roles and lists recorded with existing scores.
+
 ## 0.6.0 — 2026-12-11
 
 - List LAN Party in Harbor's app launcher.

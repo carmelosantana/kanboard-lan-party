@@ -41,32 +41,54 @@ function version_2($pdo)
 
 function version_3($pdo)
 {
-    $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN mode VARCHAR(32) NOT NULL DEFAULT ''");
-    $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN season VARCHAR(32) NOT NULL DEFAULT '1'");
-    $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN list VARCHAR(8) NOT NULL DEFAULT 'humans'");
-    $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN trust VARCHAR(8) NOT NULL DEFAULT 'client'");
-    $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN eligible SMALLINT NOT NULL DEFAULT 1');
-    $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN is_admin SMALLINT NOT NULL DEFAULT 0');
-    $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN name_snapshot VARCHAR(255) NULL');
-    $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN run_ref VARCHAR(64) NULL');
-    $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN shared_state VARCHAR(8) NULL');
-
-    $pdo->exec("UPDATE lanparty_scores SET is_admin = 1 WHERE user_id IN (SELECT id FROM users WHERE role = 'app-admin')");
-    $pdo->exec('UPDATE lanparty_scores SET name_snapshot = (
-        SELECT CASE WHEN LENGTH(name) > 0 THEN name ELSE username END
-        FROM users WHERE users.id = lanparty_scores.user_id
-    )');
-
-    $hasAgents = $pdo->query("SELECT 1 FROM pg_catalog.pg_class
-        WHERE oid = pg_catalog.to_regclass('agents') AND relkind IN ('r', 'p')")->fetchColumn();
-    if ($hasAgents) {
-        $pdo->exec("UPDATE lanparty_scores SET list = 'bots' WHERE user_id IN (SELECT agent_user_id FROM agents)");
+    // Keep the name, role and list recorded when each score was submitted.
+    $backfill = !has_column($pdo, 'lanparty_scores', 'name_snapshot');
+    if (!has_column($pdo, 'lanparty_scores', 'mode')) {
+        $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN mode VARCHAR(32) NOT NULL DEFAULT ''");
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'season')) {
+        $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN season VARCHAR(32) NOT NULL DEFAULT '1'");
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'list')) {
+        $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN list VARCHAR(8) NOT NULL DEFAULT 'humans'");
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'trust')) {
+        $pdo->exec("ALTER TABLE lanparty_scores ADD COLUMN trust VARCHAR(8) NOT NULL DEFAULT 'client'");
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'eligible')) {
+        $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN eligible SMALLINT NOT NULL DEFAULT 1');
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'is_admin')) {
+        $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN is_admin SMALLINT NOT NULL DEFAULT 0');
+    }
+    if ($backfill) {
+        $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN name_snapshot VARCHAR(255) NULL');
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'run_ref')) {
+        $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN run_ref VARCHAR(64) NULL');
+    }
+    if (!has_column($pdo, 'lanparty_scores', 'shared_state')) {
+        $pdo->exec('ALTER TABLE lanparty_scores ADD COLUMN shared_state VARCHAR(8) NULL');
     }
 
-    $pdo->exec('CREATE INDEX lanparty_scores_board_idx ON lanparty_scores(game_slug, mode, season, list, eligible, score)');
-    $pdo->exec('CREATE UNIQUE INDEX lanparty_scores_run_ref_idx ON lanparty_scores(game_slug, run_ref)');
+    if ($backfill) {
+        $pdo->exec("UPDATE lanparty_scores SET is_admin = 1 WHERE user_id IN (SELECT id FROM users WHERE role = 'app-admin')");
+        $pdo->exec('UPDATE lanparty_scores SET name_snapshot = (
+            SELECT CASE WHEN LENGTH(name) > 0 THEN name ELSE username END
+            FROM users WHERE users.id = lanparty_scores.user_id
+        )');
 
-    $pdo->exec('CREATE TABLE lanparty_events (
+        $hasAgents = $pdo->query("SELECT 1 FROM pg_catalog.pg_class
+            WHERE oid = pg_catalog.to_regclass('agents') AND relkind IN ('r', 'p')")->fetchColumn();
+        if ($hasAgents) {
+            $pdo->exec("UPDATE lanparty_scores SET list = 'bots' WHERE user_id IN (SELECT agent_user_id FROM agents)");
+        }
+    }
+
+    $pdo->exec('CREATE INDEX IF NOT EXISTS lanparty_scores_board_idx ON lanparty_scores(game_slug, mode, season, list, eligible, score)');
+    $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS lanparty_scores_run_ref_idx ON lanparty_scores(game_slug, run_ref)');
+
+    $pdo->exec('CREATE TABLE IF NOT EXISTS lanparty_events (
         id SERIAL PRIMARY KEY,
         title VARCHAR(60) NOT NULL,
         starts_at BIGINT NOT NULL,
@@ -75,5 +97,13 @@ function version_3($pdo)
         created_by INTEGER NOT NULL,
         created_at BIGINT NOT NULL
     )');
-    $pdo->exec('CREATE INDEX lanparty_events_window_idx ON lanparty_events(starts_at, ends_at)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS lanparty_events_window_idx ON lanparty_events(starts_at, ends_at)');
+}
+
+function has_column($pdo, string $table, string $column): bool
+{
+    $st = $pdo->prepare('SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?');
+    $st->execute([$table, $column]);
+
+    return $st->fetchColumn() !== false;
 }
