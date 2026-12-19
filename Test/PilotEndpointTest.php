@@ -54,7 +54,26 @@ final class PilotEndpointTest extends Base
                 'payload'=>json_encode(['room'=>$room,'player'=>str_repeat('b',64),'attempt'=>$attempt,
                     'proof_hash'=>hash('sha256',$proof),'game_id'=>$id,'protocol'=>$slug.'/1'])]);
             $this->assertTrue($reply['ok']);
-            $this->assertTrue($rooms->redeem($room,$slug,$attempt,$proof));
+            $entry = $direct ? 'directEntry' : 'turnEntry';
+            $this->post(compact('room','attempt','proof'));
+            $c['response']->expects($this->once())->method('redirect')->with(
+                $this->callback(fn ($url) => str_contains($url,$room) && !str_contains($url,$proof) && !str_contains($url,$attempt)));
+            (new PilotMatchController($c))->$entry();
+            $this->assertFalse($rooms->redeem($room,$slug,$attempt,$proof));
+            $this->get(compact('room'));
+            unset($c['template']);
+            $c['template'] = $this->createMock(\Kanboard\Core\Template::class);
+            $c['template']->expects($this->once())->method('render')->with('LanPartyPilot:play',
+                $this->callback(fn ($data) => $data['seat'] === 1 && $data['room'] === $room))->willReturn('guest');
+            $c['response']->expects($this->once())->method('html')->with('guest');
+            (new PilotMatchController($c))->$entry();
+            $c['pilotSession']->forget($room);
+            try {
+                (new PilotMatchController($c))->$entry();
+                $this->fail('Room ID alone cannot reopen a guest page');
+            } catch (\Kanboard\Core\Controller\AccessForbiddenException) {
+                $this->assertNull($c['pilotSession']->member($room,$rooms->roster($room),0));
+            }
             $owner = $this->requestGame($room,'status');
             $this->assertSame(0,$owner['state']['turn']);
             $fields = [];

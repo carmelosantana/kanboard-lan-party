@@ -44,7 +44,7 @@ final class PilotMatchController extends BaseController
             throw new AccessForbiddenException();
         }
         if (!$this->request->isPost()) {
-            $copy = require __DIR__.'/../../LanParty/Locale/en_US/federation.php';
+            $copy = $this->lanpartyCopy;
             $this->response->html($this->helper->layout->app('LanPartyPilot:challenge',
                 ['title'=>$copy['rooms.heading']]+compact('slug','invite','offer','copy')));
             return;
@@ -61,18 +61,30 @@ final class PilotMatchController extends BaseController
 
     private function enter(string $slug): void
     {
+        $this->response->withHeader('Cache-Control','no-store');
+        if ($this->request->getMethod() === 'GET') {
+            $room = $this->request->getStringParam('room');
+            $roster = $this->lanpartyRooms->roster($room) ?? $this->pilotMatch->completed($room);
+            if (!$roster || $roster['game'] !== $slug || !$this->pilotSession->member($room,$roster,0)) {
+                throw new AccessForbiddenException();
+            }
+            $this->page($slug,$room,1);
+            return;
+        }
         $room = $this->input('room');
         $attempt = $this->input('attempt');
         if (!$this->request->isPost() || !$this->lanpartyRooms->redeem($room,$slug,$attempt,$this->input('proof'))) {
             throw new AccessForbiddenException();
         }
         $this->pilotSession->admit($room,$slug,$attempt);
-        $this->page($slug,$room,1);
+        $action = $slug === 'direct-race' ? 'directEntry' : 'turnEntry';
+        $this->response->redirect($this->helper->url->to('PilotMatchController',$action,
+            ['plugin'=>'LanPartyPilot','room'=>$room]));
     }
 
     private function page(string $slug,string $room,int $seat): void
     {
-        $copy = require __DIR__.'/../../LanParty/Locale/en_US/federation.php';
+        $copy = $this->lanpartyCopy;
         $csrf = $this->token->getReusableCSRFToken();
         $endpoint = $this->helper->url->to('PilotMatchController','action',['plugin'=>'LanPartyPilot']);
         $policy = getenv('LANPARTY_PILOT_POLICY') === 'relay-only' ? 'relay-only' : 'direct';

@@ -301,6 +301,7 @@ class ManifestValidatorTest extends Base
             ],
             // Kills: coercing the shared flag or treating null as absent.
             'scoring.shared not bool' => ['scoring.shared', $set('scoring.shared', 'true')],
+            'scoring.deterministic string' => ['scoring.deterministic', $set('scoring.deterministic', 'true')],
             'scoring.shared null' => ['scoring.shared', $set('scoring.shared', null)],
             // Kills: dropping the files list check.
             'files not list' => ['files', $set('files', 'doom.wad')],

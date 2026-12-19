@@ -45,6 +45,7 @@ class Plugin extends Base
             return new GameRegistry($c);
         };
 
+        $this->container['lanpartyCopy'] = fn () => require __DIR__.'/Locale/en_US/federation.php';
         $this->container['lanpartyScores'] = fn ($c) => new ScoreService($c);
 
         if (isset($this->container['api'])) {

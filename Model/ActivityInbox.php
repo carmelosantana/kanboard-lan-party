@@ -129,6 +129,13 @@ final class ActivityInbox
         return $adapter && $adapter['game_id'] === $offer['game_id'] && $adapter['protocol'] === $offer['protocol'];
     }
 
+    public function challengeProtocols(string $peer, string $slug, array $protocols): array
+    {
+        $game = $this->rooms->compatible($peer,$slug);
+        $playable = preg_grep('~^(save|score)/~',$protocols,PREG_GREP_INVERT);
+        return array_values($game ? array_intersect($playable,[$game['protocol']]) : $playable);
+    }
+
     /** Only a trusted local game may declare deterministic seed handling. */
     private function validOffer(string $peer, array $offer): bool
     {
@@ -143,7 +150,7 @@ final class ActivityInbox
             return count($offer) === 3 && self::reference($offer['room']) && $this->compatible($peer,$slug,$offer);
         }
         $rules = ($this->game)($slug)['scoring'] ?? [];
-        return count($offer) === 7 && ($rules['deterministic'] ?? false) === true
+        return count($offer) === 7 && $this->challengeProtocols($peer,$slug,[$offer['protocol']]) && ($rules['deterministic'] ?? false) === true
             && is_string($offer['ruleset'] ?? null) && $offer['ruleset'] !== ''
             && $offer['ruleset'] === ($rules['ruleset'] ?? null)
             && is_string($offer['mode'] ?? null)

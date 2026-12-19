@@ -97,7 +97,8 @@ final class LanPartySocialController extends BaseController
             }
             foreach ($this->lanpartyDirectory->mappings($peer) as $slug=>$mapping) {
                 $game = $this->gameRegistry->get($slug);
-                if (($game['scoring']['deterministic'] ?? false) === true) {
+                $mapping['protocols'] = $inbox->challengeProtocols($peer,$slug,$mapping['protocols']);
+                if ($mapping['protocols'] && ($game['scoring']['deterministic'] ?? false) === true) {
                     $challenges[$peer][$slug] = $mapping + ['rules'=>$game['scoring'],'title'=>$game['title']];
                 }
             }

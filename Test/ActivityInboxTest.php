@@ -48,7 +48,7 @@ final class ActivityInboxTest extends Base
                     ? ['error'=>'unavailable'] : $reply;
             });
             $directory = new PeerDirectory($store,$host,$transport,fn () => ['race'=>[]]);
-            $directory->map($peer,'race',self::GAME,['v1']);
+            $directory->map($peer,'race',self::GAME,['v1','score/1','save/1','save/2']);
             $dispatcher = new PeerDispatcher($store,$host);
             $friends = new Friendship($store,$directory,fn () => $this->now);
             $friends->register($dispatcher);
@@ -179,6 +179,12 @@ final class ActivityInboxTest extends Base
     {
         [$a,$b] = $this->social();
         $offer = $this->challenge();
+        $this->adapter = false;
+        $this->assertSame(['v1'],$b['inbox']->challengeProtocols(self::A,'race',['score/1','save/2','v1']));
+        $this->adapter = true;
+        foreach (['score/1','save/1','save/2'] as $service) {
+            $this->assertNull($a['inbox']->send(self::B,1,$b['player'],['protocol'=>$service]+$offer));
+        }
         foreach (['game_id'=>'https://other.example','protocol'=>'v2','mode'=>'race','ruleset'=>'2',
             'level'=>'','seed'=>'<>','deadline'=>$this->now,'extra'=>'bad'] as $field=>$value) {
             $this->assertNull($a['inbox']->send(self::B,1,$b['player'],[$field=>$value]+$offer));
