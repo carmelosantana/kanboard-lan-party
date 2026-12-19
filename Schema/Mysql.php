@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\LanParty\Schema;
 
-const VERSION = 3;
+const VERSION = 4;
 
 function version_1($pdo)
 {
@@ -125,4 +125,10 @@ function has_index($pdo, string $table, string $index): bool
     $st->execute([$table, $index]);
 
     return $st->fetchColumn() !== false;
+}
+
+function version_4($pdo)
+{
+    require_once __DIR__.'/Federation.php';
+    createPeerTables($pdo);
 }

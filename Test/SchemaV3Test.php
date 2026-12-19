@@ -50,7 +50,7 @@ class SchemaV3Test extends Base
 
         Schema\version_3($this->pdo());
 
-        $this->assertSame(3, Schema\VERSION);
+        $this->assertSame(0, (int) $this->pdo()->query("SELECT COUNT(*) FROM lanparty_scores WHERE trust <> 'client'")->fetchColumn());
         $rows = $this->pdo()->query('SELECT * FROM lanparty_scores ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
         $this->assertSame([
             [1, 'humans', 1, 'Site Admin'],

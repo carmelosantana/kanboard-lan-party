@@ -17,6 +17,7 @@ trait EndpointHarness
         \Kanboard\Plugin\LanParty\Schema\version_1($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_2($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_3($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_4($pdo);
         $this->container['logger'] = $this->createMock(\Psr\Log\LoggerInterface::class);
         (new UserModel($this->container))->create(['username' => 'amy', 'name' => 'Amy', 'role' => Role::APP_USER]); // 2
         $this->container['userSession']->initialize($this->container['userModel']->getById(2));
