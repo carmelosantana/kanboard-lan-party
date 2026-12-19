@@ -252,6 +252,7 @@ final class RoomServiceTest extends Base
         $this->assertSame('room.leave',$requests[3]['operation']);
         $this->assertArrayNotHasKey('attempt',$requests[3]['payload']);
         $this->assertStringContainsString('Friends',$visit('create'));
+        \Kanboard\Plugin\LanParty\Plugin::refreshRooms($this->container,null);
         $dir->map(self::HOST,'arcade','',[]);
         $this->assertStringContainsString('currently unavailable',$visit('join'));
         $this->assertCount(4,$requests);

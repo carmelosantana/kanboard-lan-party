@@ -42,7 +42,7 @@ final class Friendship
     public function player(int $user): ?string
     {
         return $this->store->transaction(function () use ($user) {
-            if (!$this->store->query('SELECT 1 FROM users WHERE id=? AND is_active=1'.$this->store->lockClause(),[$user])->fetchColumn()) {
+            if (!$this->store->query('SELECT 1 FROM users WHERE id=? AND is_active=TRUE'.$this->store->lockClause(),[$user])->fetchColumn()) {
                 return null;
             }
             $id = $this->knownPlayer($user);
@@ -58,7 +58,7 @@ final class Friendship
     public function user(string $player): ?int
     {
         $id = $this->store->query('SELECT h.user_id FROM lanparty_home_players h JOIN users u ON u.id=h.user_id
-            WHERE h.player_id=? AND u.is_active=1',[$player])->fetchColumn();
+            WHERE h.player_id=? AND u.is_active=TRUE',[$player])->fetchColumn();
         return $id ? (int) $id : null;
     }
 
@@ -72,7 +72,7 @@ final class Friendship
     private function find(string $peer, int $user, string $player): ?array
     {
         return $this->store->query('SELECT f.*,h.player_id FROM lanparty_friends f JOIN lanparty_home_players h ON h.user_id=f.user_id
-            JOIN users u ON u.id=f.user_id WHERE f.peer=? AND f.user_id=? AND f.player=? AND f.generation=? AND u.is_active=1',
+            JOIN users u ON u.id=f.user_id WHERE f.peer=? AND f.user_id=? AND f.player=? AND f.generation=? AND u.is_active=TRUE',
             [$peer,$user,$player,$this->directory->generation($peer)])->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 

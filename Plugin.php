@@ -172,7 +172,7 @@ class Plugin extends Base
             $sql .= ' AND m.peer=?';
             $values[] = $peer;
         } else {
-            $sql .= ' AND u.is_active=0';
+            $sql .= ' AND u.is_active=FALSE';
         }
         $ids = $c['lanpartyPeers']->query($sql.' ORDER BY r.room_id',$values)->fetchAll(\PDO::FETCH_COLUMN);
         foreach ($ids as $id) {
