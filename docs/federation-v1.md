@@ -1,6 +1,6 @@
 # LAN Party Federation v1 Contract & Operator Guide
 
-> **Status** Transport, dispatcher, schema v4 peer tables, the peer exchange route, and Task 3 peer pairing, revocation, game mapping, and live discovery (`peer.approve`, `peer.revoke`, `games.list`, and the admin peers UI under Settings) are implemented and wired in [Plugin.php](../Plugin.php) for [Kanboard #8159](https://work.beige.codes/task/8159). All other domain operations remain unregistered and fail closed. No live two-host pilot has run yet — see [docs/pilot.md](pilot.md).
+> **Status** Transport, dispatcher, schema v4 peer tables, the peer exchange route, and Task 3 peer pairing, revocation, game mapping, and live discovery (`peer.approve`, `peer.revoke`, `games.list`, and the admin peers UI under Settings) are implemented and wired in [Plugin.php](../Plugin.php) for [Kanboard #8159](https://work.beige.codes/task/8159). Tasks 4 and 5 — home identity linking (`link.begin`, `link.confirm`, `link.revoke`, schema v5) and `save/1` private save sync (`save.read`, `save.write`, schema v6) — are implemented with plugin/schema wiring in progress (`GET /lanparty/identity`, `POST /lanparty/identity/update`, `GET /lanparty/sync/:slug`, `POST /lanparty/sync/update`, v5 and v6). Later domain operations (shared boards, friends/presence/invites, rooms) remain unregistered and fail closed. No live two-host pilot has run yet — see [docs/pilot.md](pilot.md).
 
 ## 1. Local-Only Safety & Boundaries
 
@@ -126,7 +126,7 @@ When delivering an outbox row or direct request, `PeerTransport::exchange` posts
 Schema v4 ([Schema/Federation.php](../Schema/Federation.php)) creates six peer tables (`lanparty_peers`, `lanparty_pairings`, `lanparty_peer_games`, `lanparty_nonces`, `lanparty_receipts`, `lanparty_outbox`), where `lanparty_pairings` records pairing generation history and expiry deadlines per `(peer, generation)`.
 
 - **Single-transaction dispatch** `PeerDispatcher::receive` wraps peer lookup, live authorization (`$authorize($identity, $payload, $now)`), nonce pruning/recording, and handler execution (plus receipt lookup and storage for mutating operations) in one `PeerStore::transaction` call ([Model/PeerStore.php](../Model/PeerStore.php)) with `PeerStore::lockPeer` row locking.
-- **Mutating (`register`) vs read-only (`registerRead`) handlers** Mutating operations registered with `PeerDispatcher::register` use `lanparty_receipts` for idempotency and run inside a savepoint. Read-only operations registered with `PeerDispatcher::registerRead` (such as `games.list`) still enforce peer state checks, live authorization, and single-use `lanparty_nonces`, then invoke the read handler directly and **bypass `lanparty_receipts`**, so live state is always re-read and response bodies are never stored in receipts.
+- **Mutating (`register`) vs read-only (`registerRead`) handlers** Mutating operations registered with `PeerDispatcher::register` use `lanparty_receipts` for idempotency and run inside a savepoint. Read-only operations registered with `PeerDispatcher::registerRead` (such as `games.list` and `save.read`) still enforce peer state checks, live authorization, and single-use `lanparty_nonces`, then invoke the read handler directly and **bypass `lanparty_receipts`**, so live state is always re-read and response bodies (including private saves) are never stored in receipts.
 - **Incoming handler contract** Registered handlers run inside the dispatcher-owned transaction and **must join it using `PeerStore::query` only**. Handlers must never open a nested `PeerStore::transaction` / `beginTransaction()` / `commit()` / `rollBack()` or write through a separate database connection.
 - **Rollback of handler errors** Before invoking a mutating `apply` handler, `PeerDispatcher::receive` creates `SAVEPOINT lanparty_apply`:
   - If `apply` returns an array containing an `error` key, the dispatcher executes `ROLLBACK TO SAVEPOINT lanparty_apply` and returns that error **without writing to `lanparty_receipts`**. The outer transaction still commits the consumed nonce, rolling back any partial handler writes while avoiding a frozen error receipt so the sender can retry with the same `operation_id` and a fresh `nonce`.
@@ -162,8 +162,123 @@ Cold start requires no central directory, hosted account service, Planet Beige, 
 6. **Direct read-only `games.list` discovery** Clicking **Mapped shared games** (`command=games.list`) for an approved peer calls `PeerDirectory::discover`, which issues a **direct** authenticated `PeerTransport::exchange` call for `games.list` (`{}`) — never queued through `lanparty_outbox` — and displays the filtered JSON list. On the peer host, `games.list` is registered via `PeerDispatcher::registerRead`, so it bypasses `lanparty_receipts` and always returns live enabled mappings. `PeerDirectory::request` re-verifies the peer's active generation after the response arrives (failing closed with `forbidden` if revoked or rotated in flight), and `PeerDirectory::discover` drops any entry with an invalid `game_id` or protocol list. `PeerDirectory::resolve` matches compatibility strictly by exact publisher HTTPS `game_id` and a common protocol version (never local slug matching or peer-supplied launch URLs); mismatches leave local Play intact.
 7. **Revocation & pairing generation history** Either operator may revoke a pending or approved peer at any time via **Revoke peer** (`command=revoke`). `PeerDirectory::revoke` sets `revoked = 1` and `approved = 0`, immediately stops remote exchanges and grants, **purges local peer game mappings** (`lanparty_peer_games`) for that peer, deletes non-terminal queued outbox rows (`operation <> 'peer.revoke'`), and queues a terminal `peer.revoke` notification while leaving local Play and local history unaffected. Because `lanparty_pairings` retains every prior `(peer, generation)` pair, re-pairing later cannot reuse any revoked or previously used generation and requires a **fresh `generation`** with new mutual approval within a new `900`-second window.
 
-## 8. Current Scope & Operator Hygiene
+## 8. Home Identity Linking, Service Grants, and Offline Unlinking (Task 4)
 
-- **Wired vs follow-up scope** [Plugin.php](../Plugin.php) currently wires `PeerDirectory` (`peer.approve`, `peer.revoke`, and read-only `games.list`) on `PeerDispatcher`, the **Settings -> Federated peers** admin UI (`LanPartyPeersController`), and the launcher shutdown outbox hook. Follow-up federation domain operations — including identity linking, private save sync, shared boards, friends/presence/invites, and room admission — are not registered on `PeerDispatcher` yet and fail closed. No live two-host pilot has run yet.
+Task 4 is implemented in [Schema/Identity.php](../Schema/Identity.php), [Model/IdentityLink.php](../Model/IdentityLink.php), [Controller/LanPartyIdentityController.php](../Controller/LanPartyIdentityController.php), [Template/launcher/identity.php](../Template/launcher/identity.php), and [Template/launcher/index.php](../Template/launcher/index.php) (wiring in progress for routes `GET /lanparty/identity`, `POST /lanparty/identity/update`, and schema v5 alongside Task 5).
+
+### Storage (Schema v5)
+
+`createIdentityTables` in [Schema/Identity.php](../Schema/Identity.php) adds three tables:
+
+- `lanparty_home_players (user_id PK, player_id UNIQUE)` — stores each local user's stable 64-character lowercase hex `player_id` (`bin2hex(random_bytes(32))`), lazily created on the home host at first `link.confirm`.
+- `lanparty_links (peer, generation, link_id PK, user_id, home, player_id, local_name, remote_name, session_hash, expires_at, state, changed_at)` — tracks pending (`offered`, `claimed`, `approved`), `active`, and `revoked` links.
+- `lanparty_grants (link_id, service, game_id; PK (link_id, service, game_id))` — stores per-link, per-service, per-game revocable capability grants (`ON DELETE CASCADE` from `lanparty_links`).
+
+### Player UI & Session Freshness
+
+- **UI & routes** Players reach **Home identity & linked hosts** from the launcher top bar ([Template/launcher/index.php](../Template/launcher/index.php)) at `GET /lanparty/identity` and submit actions to `POST /lanparty/identity/update` (signed-in user + reusable CSRF via `checkReusableCSRFParam()`). For each approved, non-revoked peer (`PeerDirectory::active()`), the screen shows any active link (`remote_name`, `home`, and an **Unlink host** `<details>` confirmation form), any pending link (`home`, one-time `code` immediately after `begin`, named-account confirmation when `claimed`, and **Cancel**), or start controls (**Link an account on another host** `begin` and a remote `code` field with **Continue** `claim`).
+- **Fresh sign-in proof** `IdentityLink::onSignIn` hooks Kanboard `auth.success` and records `lanparty_identity_auth = ['id' => userId, 'at' => time(), 'session' => 64-hex]` in the PHP session. A profile refresh or pre-existing session does not qualify. Only `SHA-256(session)` is stored in `lanparty_links.session_hash`. `IdentityLink::fresh` rejects any session whose `at <= changed_at` or whose `session_hash` matches an existing `active` or `revoked` row for `(peer, user_id)`, so relinking after an unlink requires fresh sign-ins on **both** hosts. Unlinking an active link does not require a fresh sign-in.
+
+### Link Lifecycle & Offline Unlinking
+
+1. **Offer on Home (`begin`)** Signed-in player with a fresh session clicks `begin`. `IdentityLink::begin` generates a 32-character lowercase hex `code` (`bin2hex(random_bytes(16))`), derives `link_id = SHA-256(home + "\n" + visitor + "\n" + code)`, discards any prior pending link for `(peer, user)` (queuing `link.revoke` if it had reached `claimed` or `approved` on the current peer generation), inserts `state = 'offered'` with a **300-second (5-minute)** expiry (`expires_at = now + 300`), and displays `code` once.
+2. **Claim on Visitor (`claim` -> `link.begin`)** Player signs in fresh on the visiting host and submits `code`. `IdentityLink::claim` sends a **direct** `PeerDirectory::request` for `link.begin` (`operation_id = SHA-256(link_id + ":" + user_id + ":" + session)`). Home verifies the pending offer is unexpired, belongs to an active user whose username matches `local_name`, and is `offered` (or `claimed` for idempotent retry), transitions `offered -> claimed`, stores the visitor's `remote_name`, and returns home's `username`. Visitor then records its local pending row (`state = 'claimed'`, `home = peer`, `remote_name = home_username`, `expires_at = now + 300`).
+3. **Named-Account Confirmation (`confirm` -> `link.confirm`)** Both hosts show both accounts and origins (`<local_name>` on `<origin>` with `<remote_name>` on `<peer>`).
+   - On **Home**, clicking **Confirm link** transitions `claimed -> approved` locally (no peer call).
+   - On **Visitor**, clicking **Confirm link** sends a **direct** `link.confirm` request (`operation_id = link_id`, outside any local DB lock). Home verifies `state` is `approved` (or `active` on idempotent retry), unexpired, and the user is active with unchanged username; fetches/creates `player_id` in `lanparty_home_players`; revokes any superseded active link for `(peer, user)` (queuing `link.revoke` for the old `link_id`); activates `link_id`; and returns `player_id`. Visitor re-checks its pending row under lock, revokes any superseded active link, and marks `link_id` `active`.
+4. **Cancel pending (`cancel`)** Either side can cancel an `offered`, `claimed`, or `approved` row. Cancelling a `claimed` or `approved` row enqueues `link.revoke` so the peer clears its pending row.
+5. **Offline unlink (`unlink` -> `link.revoke`)** Either host can unlink even while the peer is offline. Locally, `IdentityLink::revoke` immediately sets `state = 'revoked'`, updates `changed_at`, removes pending rows for `(peer, user)`, deletes all `lanparty_grants` rows for `link_id`, and enqueues `link.revoke` in `lanparty_outbox`. Because `link.revoke` matches `(peer, generation, link_id)` and each link has a fresh `link_id`, a delayed cancellation from an earlier offline unlink cannot revoke a newer relinked association.
+
+### Task 4 Wire Operations
+
+All three operations are mutating (`PeerDispatcher::register`) and require an approved, non-revoked peer with matching `generation`.
+
+| Operation | Direction & Delivery | Request `payload` Fields | Success Response | Authorization & Notes |
+|---|---|---|---|---|
+| `link.begin` | Visitor -> Home (direct) | `code` (`^[a-f0-9]{32}$`), `username` (1–255 bytes, no ASCII control chars `0x00`–`0x1f`) — exactly 2 keys | `{"ok": true, "username": "<home_username>"}` | Home row for `link_id` must be unexpired, `users.is_active`, matching `local_name`, and `state` in `['offered','claimed']`. Apply denies non-`offered` states (`forbidden`); identical retries return the stored receipt. |
+| `link.confirm` | Visitor -> Home (direct) | `link_id` (`^[a-f0-9]{64}$`) — exactly 1 key | `{"ok": true, "player_id": "<64-hex>"}` | Home row must be unexpired, `users.is_active`, matching `local_name`, and `state` in `['approved','active']`. Apply denies non-`approved` states (`forbidden`); identical retries return the stored receipt. |
+| `link.revoke` | Either -> Peer (`lanparty_outbox`) | `link_id` (`^[a-f0-9]{64}$`) — exactly 1 key | `{"ok": true}` | Deletes matching pending row or marks active row `revoked`, updates `changed_at`, clears pending rows for that user, and deletes `lanparty_grants` for `link_id`. |
+
+### Data Minimization, Service Grants, and Account Recovery
+
+- **Canonical identity** Federated identity is `(home origin, player_id)`. Accounts are never matched by display name, username, or email.
+- **Minimal wire data** Only `code`, `username` (during `link.begin` to name both accounts prior to confirmation), `link_id`, and opaque `player_id` cross the wire. Email addresses, credentials, session tokens, roles, and local profile fields are never transmitted.
+- **Preserved local history** `lanparty_scores`, `lanparty_saves`, and `lanparty_runs` remain keyed to local `user_id` on their original install. Linking or unlinking never merges or erases local history.
+- **Revocable grants** `IdentityLink::setGrant` manages `(link_id, service, game_id)` rows (`service` matches `^[a-z][a-z0-9._-]{0,31}$`, `game_id` trimmed `<= 512` bytes) for the user's current active link. `IdentityLink::granted` re-verifies live peer approval, peer `generation`, `users.is_active`, active link state, and grant existence on every request. Disabled users, unlinked hosts, and revoked peers lose access immediately.
+- **Home-only recovery** Password resets, account disable/re-enable, and identity recovery remain exclusively with the player's home Kanboard host.
+
+## 9. Private Save Sync (`save/1`) and Offline Conflict Resolution (Task 5)
+
+Task 5 is implemented in [Schema/SaveSync.php](../Schema/SaveSync.php), [Model/SaveSync.php](../Model/SaveSync.php), [Model/SaveModel.php](../Model/SaveModel.php), [Controller/SaveController.php](../Controller/SaveController.php), [Controller/LanPartySyncController.php](../Controller/LanPartySyncController.php), [Template/launcher/sync.php](../Template/launcher/sync.php), and [Template/launcher/game.php](../Template/launcher/game.php) (wiring in progress for routes `GET /lanparty/sync/:slug`, `POST /lanparty/sync/update`, `SaveSync::register`, and schema v6).
+
+### Storage (Schema v6) & Local Offline Draft
+
+`createSaveSyncTables` in [Schema/SaveSync.php](../Schema/SaveSync.php) adds two metadata tables alongside existing `lanparty_saves`:
+
+- `lanparty_save_versions (user_id, game_slug, revision CHAR(32); PK (user_id, game_slug))` — records an opaque 32-character lowercase hex revision (`bin2hex(random_bytes(16))`) updated atomically on every local write.
+- `lanparty_save_cursors (link_id, game_id, game_slug, local_revision, home_revision; PK (link_id, game_id))` — records the visiting host's last synced revision pair for a `(link_id, game_id, game_slug)`.
+
+**Local draft preservation** The existing `lanparty_saves (user_id, game_slug, data, updated_at)` row **is** the offline draft. Local game bridge endpoints (`POST /lanparty/save` -> `{"saved": true}`, `GET /lanparty/load/:slug` -> `{"data": "<json text>|null"}` in [Controller/SaveController.php](../Controller/SaveController.php)) keep their exact contract. `SaveModel::save` ([Model/SaveModel.php](../Model/SaveModel.php)) delegates inside a transaction to `SaveSync::replace`, which locks the `users` row, validates the slug and raw JSON text (`<= 65,536` bytes), writes `lanparty_saves`, and rotates `lanparty_save_versions`. Pre-v6 rows without a version record fall back to `SHA-256(data)` as their revision; an absent save reports `revision = "0"`, `updated_at = 0`, `data = null`. Local writes never depend on remote connectivity and survive transport failures intact.
+
+### Explicit `save/1` Mapping & Both-Ends Opt-In
+
+Private save sync requires explicit opt-in from both operators and the player on **both** hosts:
+
+1. **Operator mapping on both hosts** Under **Settings -> Federated peers**, both operators must map the enabled local game to the **same canonical publisher HTTPS `game_id`** and include `save/1` in its comma-separated `protocols` list (`lanparty_peer_games`).
+2. **Active identity link** The player must have an active link designating one host as `home`.
+3. **Player grant on both hosts** `SaveSync::scope` checks `IdentityLink::granted($peer, $user, $link_id, 'save', $game_id)` on the visiting host before initiating sync **and** on the home host before authorizing `save.read` or `save.write`. The player must enable the per-game `save` grant on **both** hosts via `/lanparty/sync/:slug` (`command=allow`); disabling (`command=disable`) on either host immediately blocks remote access (`forbidden`) while keeping local saves usable.
+
+### Player UI & Explicit Sync Model (No Background Polling)
+
+- **Game page link** When `LANPARTY_ORIGIN` is set, [Template/launcher/game.php](../Template/launcher/game.php) shows a **Private save sync** button linking to `GET /lanparty/sync/:slug` ([Controller/LanPartySyncController.php](../Controller/LanPartySyncController.php)).
+- **Explicit sync only** There is **no background polling** and no hidden network sync during gameplay. Players explicitly visit `/lanparty/sync/:slug` **before play** (to pull the home save) or **on reconnect / after offline play** (to push local edits or resolve divergence). Participating launch-out games may also call `SaveSync` directly.
+- **Role-specific controls** `POST /lanparty/sync/update` requires a signed-in user, form CSRF (`checkCSRFForm()`), and hidden `slug`, `peer`, `game_id`, and `link_id` matching the live `SaveSync::options()` entry:
+  - Both hosts expose **Allow** (`command=allow`) and **Disable** (`command=disable`) for the per-game `save` grant.
+  - Only the **visiting host** (`home === peer`) exposes the **Private save sync** trigger (`command=sync`) and conflict choice buttons (`command=home`, `command=local`).
+
+### Task 5 Wire Operations
+
+Both operations are sent directly from the visiting host to the home host via `PeerDirectory::request` (never queued in `lanparty_outbox`).
+
+| Operation | Handler Mode | Request `payload` Fields | Success Response | Validation & Size Limits |
+|---|---|---|---|---|
+| `save.read` | Read-only (`registerRead`, bypasses `lanparty_receipts`) | `link_id` (64-hex), `game_id` (publisher HTTPS ID), `format` (`"save/1"`) | `{"ok": true, "format": "save/1", "revision": "<0\|32-hex\|64-hex>", "updated_at": <int>, "data": "<raw JSON>\|null"}` | Authorizes active home link (`home === origin`), resolved enabled slug for `(game_id, "save/1")`, active user, and active `save` grant. Raw saves never enter `lanparty_receipts`. |
+| `save.write` | Mutating (`register`, savepoint + receipt on success) | `link_id` (64-hex), `game_id` (publisher HTTPS ID), `format` (`"save/1"`), `data` (raw JSON string), `base_revision` (expected home revision string) | `{"ok": true, "revision": "<32-hex>", "updated_at": <int>}` | Locks home `users` row. Rejects `strlen(data) > 65536` with `too_large` (`413`, strictly `>` so `65,536` passes and `65,537` fails before persistence), non-string/invalid JSON or incompatible `format` with `bad_request` (`400`) / `forbidden` (`403`), and mismatched `base_revision` with `conflict` (`409`). |
+
+Save payloads are validated with `json_validate()` and stored/transmitted verbatim as raw JSON strings (never decoded into PHP arrays) so JSON objects such as `{}` or `{"0":1}` do not mutate. The `65,536`-byte save limit is enforced independently of the `524,288`-byte transport envelope limit.
+
+### Sync Algorithm, Compare-and-Set, Conflict Resolution, and Cancel
+
+1. **Read & validate** `SaveSync::sync` snapshots the local save under transaction lock, reads the local cursor (`("0","0")` if absent), and fetches the home save via `save.read`, rejecting incompatible `format`, invalid `revision`, invalid JSON, or `> 65,536`-byte payloads (`bad_request`) without overwriting local data.
+2. **Detect divergence** Computes a deterministic `choice = SHA-256(json_encode([scope, local.revision, home.revision, cursor]))`. Local is `dirty` when `local.revision !== cursor.local_revision`; states are `diverged` when `dirty`, `home.revision !== cursor.home_revision`, and `local.data !== home.data`.
+   - **Clean local / pull** If not `dirty` and `home.data` differs (and is non-null), the visiting host pulls home's save locally and advances the cursor.
+   - **Fast-forward push** If `dirty` and home has not moved since `cursor.home_revision` (and data differs), the visiting host pushes `local.data` via `save.write` with `base_revision = home.revision`.
+   - **Conflict prompt & cancel** If `diverged` without a valid `(keep, choice)` pair, `sync` returns `{"error": "conflict", "choice": "<64-hex>", "local": <unix_ts>, "home": <unix_ts>}` without changing either side. [Template/launcher/sync.php](../Template/launcher/sync.php) displays both copies with source origin and UTC ISO-8601 timestamp (`Home copy (<peer>)` and `Local draft (<origin>)`) and offers **Keep home copy** (`command=home`), **Keep local draft** (`command=local`), or **Cancel and keep both copies** (GET link back to `/lanparty/sync/:slug`, making zero writes and preserving both copies).
+3. **Compare-and-set on final choice & concurrent tabs**
+   - Choosing `home` or `local` requires `choice === token` (proving neither local nor home revision moved since the prompt was rendered).
+   - Pushing `local` re-checks local scope and revision, then sends `save.write` with `base_revision = home.revision`; if home changed again in the meantime, home rejects with `conflict` (`409`) so the newer edit is never silently lost.
+   - The final local commit runs inside a transaction holding `lockPeer`, re-verifying `scope`, `cursor`, and locked `local.revision` before replacing `lanparty_saves` (on pull) and updating `lanparty_save_cursors`. Two tabs resolving concurrently or an edit racing the commit cleanly fail with `conflict` (`saves.conflict.changed_again`) without corrupting data.
+
+### Limitations & Recovery
+
+- **Limitations**
+  - One private JSON save per `(user_id, game_slug)` up to `65,536` bytes (`save/1`); no binary blobs, multi-slot saves, automatic JSON merge, or wire-level save deletion to `null`.
+  - Explicit sync only (no background polling or push notifications when the home copy changes).
+  - Requires identical publisher HTTPS `game_id` + `save/1` operator mapping on both hosts, an active identity link, and player `save` grants enabled on both hosts.
+  - While `save.read` bypasses `lanparty_receipts` completely, `save.write` is mutating and stores only its `request_hash` (SHA-256) and metadata response (`ok`, `revision`, `updated_at`) — never the raw save JSON — in `lanparty_receipts`.
+- **Recovery**
+  - **Offline home host or transport failure** Local play and `SaveModel::save` continue normally; edits stay in `lanparty_saves` as the local draft until the player runs explicit sync after reconnection.
+  - **Response lost after home `save.write` commit** The next explicit sync reads the committed home save, sees `local.data === home.data` (not diverged), skips re-uploading, and advances `lanparty_save_cursors`.
+  - **Conflict changed again / concurrent tabs** Trigger **Private save sync** again to inspect the updated timestamps and choose `Keep home copy`, `Keep local draft`, or cancel.
+  - **Expired link code (`> 300s`) or stale sign-in** Sign in fresh on both hosts and start a new `begin` / `claim` / `confirm` cycle.
+  - **Offline unlink, grant removal, disabled user, or peer revocation** Remote access stops immediately while local saves and score history stay intact. Re-enabling requires restoring peer pairing (fresh generation if revoked), re-linking with two fresh sign-ins (if unlinked), ensuring `save/1` mappings exist on both hosts, and re-enabling the per-game `save` grant on both hosts.
+
+## 10. Current Scope & Operator Hygiene
+
+- **Wired vs in-progress vs follow-up scope**
+  - **Wired** [Plugin.php](../Plugin.php) wires `PeerDirectory` (`peer.approve`, `peer.revoke`, read-only `games.list`), the `POST /lanparty/federation/v1/exchange` route, the **Settings -> Federated peers** admin UI (`LanPartyPeersController`), schema v4, and the launcher shutdown outbox hook.
+  - **Wiring in progress (Tasks 4 & 5)** Home identity linking (`link.begin`, `link.confirm`, `link.revoke`, `GET /lanparty/identity`, `POST /lanparty/identity/update`, schema v5) and `save/1` private save sync (`save.read`, `save.write`, `GET /lanparty/sync/:slug`, `POST /lanparty/sync/update`, schema v6).
+  - **Unregistered / fail closed** Follow-up domain operations — shared leaderboards (Task 6), friends/presence/invites (Task 7), and room admission (Task 8) — are not registered on `PeerDispatcher` and fail closed.
+  - **Pilot status** No live two-host pilot has run yet; see [docs/pilot.md](pilot.md).
 - **Privacy hygiene** Never log client private keys, session or reservation tokens, raw private saves, player IP addresses, or WebRTC SDP/ICE payloads.
 - **Direct WebRTC consent** Any future direct peer-to-peer WebRTC game must disclose IP exposure and obtain unanimous consent for the current room roster before creating `RTCPeerConnection` instances, gathering ICE candidates, negotiating, or sending signaling messages.
