@@ -12,6 +12,7 @@ trait FederationHarness
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php';
         $db = new PDO($dsn);
         Schema\version_4($db);
+        Schema\version_5($db);
         return $db;
     }
 

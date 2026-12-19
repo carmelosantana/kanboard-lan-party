@@ -1,6 +1,8 @@
 <div class="lp-launcher">
     <nav class="margin-bottom">
         <?= $this->url->link(t('Scores'), 'ScoresController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
+        <?php $federation = require __DIR__.'/../../Locale/en_US/federation.php' ?>
+        <?= $this->url->link($this->text->e($federation['identity.heading']), 'LanPartyIdentityController', 'index', ['plugin' => 'LanParty'], false, 'btn') ?>
     </nav>
 <?php if ($hero === null): ?>
     <?= $this->lanpartyKit->empty(t('No games installed'), '') ?>

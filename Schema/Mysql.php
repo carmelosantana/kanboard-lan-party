@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\LanParty\Schema;
 
-const VERSION = 4;
+const VERSION = 5;
 
 function version_1($pdo)
 {
@@ -131,4 +131,10 @@ function version_4($pdo)
 {
     require_once __DIR__.'/Federation.php';
     createPeerTables($pdo);
+}
+
+function version_5($pdo)
+{
+    require_once __DIR__.'/Identity.php';
+    createIdentityTables($pdo);
 }

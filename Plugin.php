@@ -8,6 +8,7 @@ use Kanboard\Plugin\LanParty\Helper\LanPartyKitHelper;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\PeerStore;
 use Kanboard\Plugin\LanParty\Model\PeerDirectory;
+use Kanboard\Plugin\LanParty\Model\IdentityLink;
 use Kanboard\Plugin\LanParty\Model\PeerDispatcher;
 use Kanboard\Plugin\LanParty\Model\PeerTransport;
 use Kanboard\Plugin\LanParty\Model\PeerOutbox;
@@ -80,9 +81,14 @@ class Plugin extends Base
         $this->route->addRoute('lanparty/peers', 'LanPartyPeersController', 'index', 'LanParty');
         $this->route->addRoute('lanparty/peers/update', 'LanPartyPeersController', 'update', 'LanParty');
         $this->applicationAccessMap->add('LanPartyPeersController', '*', Role::APP_ADMIN);
+        $this->container['lanpartyIdentity'] = fn ($c) => new IdentityLink($c['lanpartyPeers'], $c['lanpartyDirectory']);
+        $this->on('auth.success', [IdentityLink::class, 'onSignIn']);
+        $this->route->addRoute('lanparty/identity', 'LanPartyIdentityController', 'index', 'LanParty');
+        $this->route->addRoute('lanparty/identity/update', 'LanPartyIdentityController', 'update', 'LanParty');
         $this->container['lanpartyDispatcher'] = function ($c) {
             $dispatcher = new PeerDispatcher($c['lanpartyPeers'], (string) getenv('LANPARTY_ORIGIN'));
             $c['lanpartyDirectory']->register($dispatcher);
+            $c['lanpartyIdentity']->register($dispatcher);
             return $dispatcher;
         };
         $this->route->addRoute('lanparty/federation/v1/exchange', 'LanPartyPeerController', 'exchange', 'LanParty');

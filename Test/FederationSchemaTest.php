@@ -20,11 +20,18 @@ class FederationSchemaTest extends Base
         $db->exec("INSERT INTO lanparty_scores (game_slug,user_id,score,created_at) VALUES ('pop',1,90,1)");
         $db->exec("INSERT INTO lanparty_saves (game_slug,user_id,data,updated_at) VALUES ('pop',1,'{}',1)");
         $db->exec("INSERT INTO lanparty_runs (game_slug,user_id,token_hash,issued_at) VALUES ('pop',1,'abc',1)");
-        $this->assertSame(4, Schema\VERSION);
+        $this->assertSame(5, Schema\VERSION);
         Schema\version_4($db);
         $store = new PeerStore($db);
         $store->enroll('https://b.example', 'g1');
         Schema\version_4($db);
+        Schema\version_5($db);
+        $db->exec("INSERT INTO lanparty_home_players (user_id,player_id) VALUES (1,'stable')");
+        Schema\version_5($db);
+        $this->assertSame('stable', trim($db->query('SELECT player_id FROM lanparty_home_players')->fetchColumn()));
+        foreach (['links', 'grants'] as $table) {
+            $this->assertSame(0, (int) $db->query("SELECT count(*) FROM lanparty_$table")->fetchColumn());
+        }
         $this->assertSame('g1', $store->peer('https://b.example')['generation']);
         foreach (['scores' => 'score', 'saves' => 'data', 'runs' => 'token_hash'] as $table => $field) {
             $this->assertSame(['scores'=>'90','saves'=>'{}','runs'=>'abc'][$table],
