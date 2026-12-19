@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 — 2026-12-19
 
 - Replaying an upgrade now keeps the names, roles and lists recorded with existing scores.
 
