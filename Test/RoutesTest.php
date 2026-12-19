@@ -24,6 +24,8 @@ class RoutesTest extends Base
         (new Plugin($this->container))->initialize();
 
         $expected = [
+            'lanparty/sync/arcade' => ['LanPartySyncController', 'index'],
+            'lanparty/sync/update' => ['LanPartySyncController', 'update'],
             'lanparty/identity' => ['LanPartyIdentityController', 'index'],
             'lanparty/identity/update' => ['LanPartyIdentityController', 'update'],
             'lanparty/federation/v1/exchange' => ['LanPartyPeerController', 'exchange'],

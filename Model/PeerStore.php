@@ -43,6 +43,11 @@ final class PeerStore
         return $this->query('SELECT * FROM lanparty_peers WHERE peer=?', [$origin])->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
+    public function lockClause(): string
+    {
+        return $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === "sqlite" ? "" : " FOR UPDATE";
+    }
+
     public function lockPeer(string $origin): ?array
     {
         if ($this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {

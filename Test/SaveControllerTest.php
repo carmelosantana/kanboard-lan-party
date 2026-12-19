@@ -11,6 +11,31 @@ use Kanboard\Plugin\LanParty\Model\SaveModel;
 class SaveControllerTest extends Base
 {
     use EndpointHarness;
+    public function testSyncRequiresCsrfAndOnlyDisplaysTheCurrentPlayersGames(): void
+    {
+        (new \Kanboard\Plugin\LanParty\Plugin($this->container))->initialize();
+        $this->get(['slug'=>'saltroad']);
+        $response = $this->createMock(\Kanboard\Core\Http\Response::class);
+        $response->expects($this->once())->method('html')->with($this->callback(fn ($html) =>
+            str_contains($html, 'Private save sync') && !str_contains($html, 'name="choice"')));
+        $this->container['response'] = $response;
+        (new \Kanboard\Plugin\LanParty\Controller\LanPartySyncController($this->container))->index();
+        $this->post(['slug'=>'saltroad','command'=>'allow','peer'=>'https://a.example','csrf_token'=>null]);
+        $this->expectException(AccessForbiddenException::class);
+        (new \Kanboard\Plugin\LanParty\Controller\LanPartySyncController($this->container))->update();
+    }
+
+    public function testLocalBridgeWritesNewDraftRevisionEveryTime(): void
+    {
+        $pdo = $this->container['db']->getConnection();
+        $this->save(['slug'=>'saltroad','data'=>'{}']);
+        $revision = fn () => $pdo->query('SELECT revision FROM lanparty_save_versions WHERE user_id=2')->fetchColumn();
+        $first = $revision();
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $first);
+        $this->save(['slug'=>'saltroad','data'=>'{}']);
+        $this->assertNotSame($first,$revision());
+    }
+
 
     protected function setUp(): void
     {

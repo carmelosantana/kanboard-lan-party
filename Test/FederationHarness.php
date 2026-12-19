@@ -13,6 +13,7 @@ trait FederationHarness
         $db = new PDO($dsn);
         Schema\version_4($db);
         Schema\version_5($db);
+        Schema\version_6($db);
         return $db;
     }
 

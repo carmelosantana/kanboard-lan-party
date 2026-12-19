@@ -9,6 +9,10 @@
             <?php if (! empty($game['tagline'])): ?>
                 <p><?= $this->text->e($game['tagline']) ?></p>
             <?php endif ?>
+            <?php if (getenv('LANPARTY_ORIGIN')): ?>
+                <?= $this->url->link((require __DIR__.'/../../Locale/en_US/federation.php')['saves.heading'],
+                    'LanPartySyncController','index',['plugin'=>'LanParty','slug'=>$game['slug']],false,'btn') ?>
+            <?php endif ?>
             <?php if (isset($launch)): ?>
                 <a class="btn btn-blue lp-play" href="<?= $launch ?>"><?= t('Play') ?></a>
                 <p><small><?= t('Opens its own page') ?></small></p>

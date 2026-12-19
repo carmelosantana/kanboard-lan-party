@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\LanParty\Schema;
 
-const VERSION = 5;
+const VERSION = 6;
 
 function version_1($pdo)
 {
@@ -137,4 +137,10 @@ function version_5($pdo)
 {
     require_once __DIR__.'/Identity.php';
     createIdentityTables($pdo);
+}
+
+function version_6($pdo)
+{
+    require_once __DIR__.'/SaveSync.php';
+    createSaveSyncTables($pdo);
 }
