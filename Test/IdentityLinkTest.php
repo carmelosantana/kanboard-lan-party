@@ -6,6 +6,9 @@ require_once __DIR__.'/EndpointHarness.php';
 use Kanboard\Plugin\LanParty\Model\{IdentityLink, PeerDirectory, PeerDispatcher, PeerOutbox, PeerStore, PeerTransport};
 use Kanboard\Plugin\LanParty\Controller\LanPartyIdentityController;
 use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Core\Security\AuthenticationManager;
+use Kanboard\Event\AuthSuccessEvent;
+use Kanboard\Plugin\LanParty\Plugin;
 use KanboardTests\units\Base;
 
 final class IdentityLinkTest extends Base
@@ -129,6 +132,69 @@ final class IdentityLinkTest extends Base
         }
     }
 
+    public function testDelayedUnlinkPreservesFreshClaimAndHomeApproval(): void
+    {
+        foreach ([self::A, self::B] as $sender) {
+            [$a,$b] = $this->pair();
+            $amy = $this->signIn('a');
+            $river = $this->signIn('b');
+            $old = $this->link($a, $b, $amy, $river);
+            $this->now++;
+            $this->assertTrue($sender === self::A ? $a->unlink(self::B, 1, $old) : $b->unlink(self::A, 1, $old));
+            $this->now++;
+            $newAmy = $this->signIn('fresh-a');
+            $newRiver = $this->signIn('fresh-b');
+            $this->assertNull($a->begin(self::B, $amy));
+            $offer = $a->begin(self::B, $newAmy);
+            $id = $offer['link_id'];
+            $this->assertNull($b->claim(self::A, $river, $offer['code']));
+            $this->assertNotNull($b->claim(self::A, $newRiver, $offer['code']));
+            $this->assertTrue($a->confirm(self::B, $newAmy, $id));
+            $this->now += 10;
+            $this->drain($sender);
+            $this->assertNull($a->active(self::B, 1));
+            $this->assertNull($b->active(self::A, 1));
+            $this->assertFalse($b->confirm(self::A, $river, $id));
+            $this->assertTrue($b->confirm(self::A, $newRiver, $id));
+            $this->assertSame($id, $a->active(self::B, 1)['link_id']);
+            $this->assertSame($id, $b->active(self::A, 1)['link_id']);
+        }
+    }
+
+    public function testDelayedUnlinkChecksTheSignInTimeEvenIfTheClaimWasLater(): void
+    {
+        [$a,$b] = $this->pair();
+        $old = $this->link($a, $b, $this->signIn('a'), $this->signIn('b'));
+        $this->now++;
+        $before = $this->signIn('before');
+        $this->now++;
+        $this->assertTrue($a->unlink(self::B, 1, $old));
+        $this->now++;
+        $amy = $this->signIn('fresh-a');
+        $after = $this->signIn('after');
+        $offer = $a->begin(self::B, $amy);
+        $this->assertNotNull($b->claim(self::A, $before, $offer['code']));
+        $this->assertTrue($a->confirm(self::B, $amy, $offer['link_id']));
+        $this->now += 10;
+        $this->drain(self::A);
+        $this->assertFalse($b->confirm(self::A, $before, $offer['link_id']));
+        $this->assertNull($a->active(self::B, 1));
+        $this->assertNull($b->begin(self::A, $before));
+        $this->assertNotNull($b->begin(self::A, $after));
+    }
+
+    public function testFutureTimesCannotBypassOrIndefinitelyBlockFreshSignIns(): void
+    {
+        [$a,$b] = $this->pair();
+        $old = $this->link($a, $b, $this->signIn('a'), $this->signIn('b'));
+        $this->assertTrue($this->nodes[self::A]['directory']->request(self::B, 'link.revoke',
+            ['link_id'=>$old, 'revoked_at'=>PHP_INT_MAX])['ok']);
+        $this->assertNull($b->active(self::A, 1));
+        $this->assertNull($b->begin(self::A, ['at'=>$this->now+1] + $this->signIn('future')));
+        $this->now++;
+        $this->assertNotNull($b->begin(self::A, $this->signIn('fresh')));
+    }
+
     public function testUnlinkInvalidatesPendingConfirmationsAndExpiredCodesCannotBeClaimed(): void
     {
         [$a,$b] = $this->pair();
@@ -198,12 +264,118 @@ final class IdentityLinkTest extends Base
                 return $reply;
             };
             $this->assertFalse($b->confirm(self::A, $river, $id));
+            $this->drain(self::B);
+            $this->assertSame($id, $a->active(self::B, 1)['link_id']);
             $this->assertSame($a->active(self::B, 1)['player_id'], $b->active(self::A, 1)['player_id']);
             $this->assertSame('forbidden', $this->nodes[self::B]['directory']->request(self::A, 'link.confirm',
                 ['link_id'=>$id])['error']);
         } finally {
             unlink($path);
         }
+    }
+
+    private function loseConfirmation(IdentityLink $a, IdentityLink $b, array $river, int $homeUser = 1): string
+    {
+        $amy = $this->signIn('a', $homeUser);
+        $offer = $a->begin(self::B, $amy);
+        $id = $offer['link_id'];
+        $this->assertNotNull($b->claim(self::A, $river, $offer['code']));
+        $this->assertTrue($a->confirm(self::B, $amy, $id));
+        $this->afterDispatch = function ($reply) {
+            $this->afterDispatch = null;
+            $this->assertTrue($reply['ok']);
+            return ['error'=>'unavailable'];
+        };
+        $this->assertFalse($b->confirm(self::A, $river, $id));
+        $this->assertSame($id, $a->active(self::B, $homeUser)['link_id']);
+        $this->assertNull($b->active(self::A, $river['id']));
+        return $id;
+    }
+
+    public function testLostConfirmationExpiresThroughLauncherOutboxActivity(): void
+    {
+        [$a,$b] = $this->pair();
+        $river = $this->signIn('b');
+        $id = $this->loseConfirmation($a, $b, $river);
+        $visitor = $this->nodes[self::B];
+        $outbox = new PeerOutbox($visitor['store']);
+        $this->now += 299;
+        $outbox->onActivity($visitor['transport'], $this->now);
+        $this->assertSame($id, $a->active(self::B, 1)['link_id']);
+        $this->now++;
+        $outbox->onActivity($visitor['transport'], $this->now);
+        $this->assertNull($a->active(self::B, 1));
+        $this->assertFalse($b->confirm(self::A, $river, $id));
+    }
+
+    public function testLostConfirmationRetryCancelsOnlyItsOwnExpiry(): void
+    {
+        [$a,$b] = $this->pair();
+        $river = $this->signIn('b');
+        $id = $this->loseConfirmation($a, $b, $river);
+        $this->loseConfirmation($a, $b, $this->signIn('guest-b', 2), 2);
+        $this->assertTrue($b->confirm(self::A, $river, $id));
+        $this->now += 300;
+        $this->drain(self::B);
+        $this->assertNull($a->active(self::B, 2));
+        $this->assertSame($id, $a->active(self::B, 1)['link_id']);
+        $this->assertSame($id, $b->active(self::A, 1)['link_id']);
+    }
+
+    public function testConfirmationCannotActivateAfterOutboxDeliveryWinsTheExpiryRace(): void
+    {
+        [$a,$b] = $this->pair();
+        $river = $this->signIn('b');
+        $id = $this->loseConfirmation($a, $b, $river);
+        $this->now += 299;
+        $this->afterDispatch = function ($reply) {
+            $this->afterDispatch = null;
+            $this->assertTrue($reply['ok']);
+            // Another worker crosses the deadline while this request still sees the prior second.
+            $visitor = $this->nodes[self::B];
+            (new PeerOutbox($visitor['store']))->onActivity($visitor['transport'], $this->now + 1);
+            return $reply;
+        };
+        $this->assertFalse($b->confirm(self::A, $river, $id));
+        $this->assertNull($a->active(self::B, 1));
+        $this->assertNull($b->active(self::A, 1));
+    }
+
+    public function testIdentityPageAbandonsLostConfirmationAfterAccountRename(): void
+    {
+        $this->setUpEndpoints();
+        [$a,$b] = $this->pair();
+        $visitor = $this->nodes[self::B];
+        $this->container['lanpartyDirectory'] = $visitor['directory'];
+        $this->container['lanpartyIdentity'] = $b;
+        $this->loseConfirmation($a, $b, $this->signIn('guest', 2));
+        $visitor['store']->query("UPDATE users SET username='renamed' WHERE id=2");
+        $this->get([]);
+        (new LanPartyIdentityController($this->container))->index();
+        $this->drain(self::B);
+        $this->assertNull($a->active(self::B, 1));
+    }
+
+    public function testInvalidatedVisitorDuringConfirmationCompensatesImmediately(): void
+    {
+        [$a,$b] = $this->pair();
+        $amy = $this->signIn('a');
+        $river = $this->signIn('b');
+        $offer = $a->begin(self::B, $amy);
+        $id = $offer['link_id'];
+        $this->assertNotNull($b->claim(self::A, $river, $offer['code']));
+        $this->assertTrue($a->confirm(self::B, $amy, $id));
+        $this->afterDispatch = function ($reply) {
+            $this->afterDispatch = null;
+            $this->assertTrue($reply['ok']);
+            $this->nodes[self::B]['store']->query('UPDATE users SET is_active=0 WHERE id=1');
+            return $reply;
+        };
+        $this->assertFalse($b->confirm(self::A, $river, $id));
+        $this->drain(self::B);
+        $this->assertNull($a->active(self::B, 1));
+        $this->nodes[self::B]['store']->query('UPDATE users SET is_active=1 WHERE id=1');
+        $this->assertNull($b->pending(self::A, $river));
     }
 
     public function testCancelWhileConfirmationIsInFlightRevokesTheRemoteCommit(): void
@@ -225,6 +397,23 @@ final class IdentityLinkTest extends Base
         $this->drain(self::B);
         $this->assertNull($a->active(self::B, 1));
         $this->assertNull($b->active(self::A, 1));
+    }
+
+    public function testPassiveAuthenticationDoesNotSupplyFreshSignInProof(): void
+    {
+        $this->setUpEndpoints();
+        (new Plugin($this->container))->initialize();
+        $manager = $this->container['authenticationManager'];
+        $manager->register(new \Kanboard\Auth\RememberMeAuth($this->container));
+        $manager->register(new \Kanboard\Auth\ReverseProxyAuth($this->container));
+        foreach (['RememberMe', 'ReverseProxy', 'API Access Token', 'unregistered'] as $provider) {
+            $this->dispatcher->dispatch(new AuthSuccessEvent('Database'), AuthenticationManager::EVENT_SUCCESS);
+            $proof = session_get('lanparty_identity_auth');
+            $this->assertSame(2, (int) $proof['id']);
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $proof['session']);
+            $this->dispatcher->dispatch(new AuthSuccessEvent($provider), AuthenticationManager::EVENT_SUCCESS);
+            $this->assertNull(session_get('lanparty_identity_auth'), $provider);
+        }
     }
 
     public function testPlayerFormUsesSignedInAccountAndRequiresCsrf(): void
@@ -268,6 +457,7 @@ final class IdentityLinkTest extends Base
         $this->container['lanpartyDirectory'] = $this->nodes[self::B]['directory'];
         $this->container['lanpartyIdentity'] = $b;
         IdentityLink::onSignIn($this->container);
+        $this->now = session_get('lanparty_identity_auth')['at'];
         $offer = $a->begin(self::B, $this->signIn('a'));
         $this->assertNotNull($b->claim(self::A, session_get('lanparty_identity_auth'), $offer['code']));
         $this->post(['command'=>'confirm','peer'=>self::A,'link_id'=>$offer['link_id']]);

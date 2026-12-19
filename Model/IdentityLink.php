@@ -2,6 +2,11 @@
 namespace Kanboard\Plugin\LanParty\Model;
 
 use Closure;
+use Kanboard\Auth\ApiAccessTokenAuth;
+use Kanboard\Core\Security\OAuthAuthenticationProviderInterface;
+use Kanboard\Core\Security\PasswordAuthenticationProviderInterface;
+use Kanboard\Core\Security\PreAuthenticationProviderInterface;
+use Kanboard\Event\AuthSuccessEvent;
 use PDO;
 
 final class IdentityLink
@@ -13,9 +18,20 @@ final class IdentityLink
     ) {
     }
 
-    /** Register on Kanboard auth.success. A profile refresh is not a new sign-in. */
-    public static function onSignIn($container): void
+    public static function onSignIn($container, ?AuthSuccessEvent $event = null): void
     {
+        if ($event !== null) {
+            session_remove('lanparty_identity_auth');
+            try {
+                $provider = $container['authenticationManager']->getProvider($event->getAuthType());
+            } catch (\LogicException) {
+                return;
+            }
+            if ($provider instanceof PreAuthenticationProviderInterface || $provider instanceof ApiAccessTokenAuth
+                || !($provider instanceof PasswordAuthenticationProviderInterface || $provider instanceof OAuthAuthenticationProviderInterface)) {
+                return;
+            }
+        }
         session_set('lanparty_identity_auth', [
             'id'=>$container['userSession']->getId(), 'at'=>time(), 'session'=>bin2hex(random_bytes(32)),
         ]);
@@ -111,7 +127,10 @@ final class IdentityLink
 
     private function fresh(string $peer, array $auth): bool
     {
-        return $auth['session'] !== '' && !$this->store->query("SELECT 1 FROM lanparty_links
+        if (!is_int($auth['at'] ?? null) || $auth['at'] <= 0 || $auth['at'] > $this->now() || $auth['session'] === '') {
+            return false;
+        }
+        return !$this->store->query("SELECT 1 FROM lanparty_links
             WHERE peer=? AND user_id=? AND state IN ('active','revoked') AND (changed_at>=? OR session_hash=?)",
             [$peer,$auth['id'],$auth['at'],hash('sha256', $auth['session'])])->fetchColumn();
     }
@@ -123,10 +142,11 @@ final class IdentityLink
             return null;
         }
         $this->discardPending($peer, $generation, $auth['id']);
+        // Until activation, retain the sign-in time so a delayed unlink can invalidate older proofs.
         $this->store->query('INSERT INTO lanparty_links
             (peer,generation,link_id,user_id,home,local_name,remote_name,session_hash,expires_at,state,changed_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?)', [$peer, $generation, $id, $auth['id'], $home, $name, $remote,
-                hash('sha256', $auth['session']), $this->now()+300, $remote === null ? 'offered' : 'claimed', $this->now()]);
+                hash('sha256', $auth['session']), $this->now()+300, $remote === null ? 'offered' : 'claimed', $auth['at']]);
         return $this->pending($peer, $auth);
     }
 
@@ -168,28 +188,43 @@ final class IdentityLink
 
     public function confirm(string $peer, array $auth, string $id): bool
     {
-        $row = $this->pending($peer, $auth);
-        if (!$row || $row['link_id'] !== $id || $row['state'] !== 'claimed') {
-            return false;
+        $attempt = $this->locked($peer, function ($generation) use ($peer, $auth, $id) {
+            $pending = $this->pending($peer, $auth);
+            if (!$pending || $pending['link_id'] !== $id || $pending['state'] !== 'claimed') {
+                return null;
+            }
+            if ($pending['home'] !== $peer) {
+                $this->store->query("UPDATE lanparty_links SET state='approved' WHERE peer=? AND link_id=?", [$peer,$id]);
+                return true;
+            }
+            // Schedule compensation before the remote commit. Retries keep the original deadline.
+            $expiry = $this->store->query('SELECT expires_at FROM lanparty_links WHERE link_id=?', [$id])->fetchColumn();
+            $this->notify($peer, $generation, $id, dueAt: $expiry);
+            return [$pending, $generation, $expiry];
+        });
+        if (!is_array($attempt)) {
+            return $attempt === true;
         }
+        [$row, $generation, $expiry] = $attempt;
         // Never hold a local database lock while calling the other host.
-        $reply = [];
-        $visitor = $row['home'] === $peer;
-        if ($visitor) {
-            $reply = $this->directory->request($peer, 'link.confirm', ['link_id'=>$id], $id);
+        $reply = $this->directory->request($peer, 'link.confirm', ['link_id'=>$id], $id);
+        return (bool) $this->locked($peer, function ($current) use ($peer, $auth, $row, $id, $reply, $generation, $expiry) {
+            if ($current !== $generation) {
+                return false;
+            }
+            if ($this->pending($peer, $auth) !== $row) {
+                $this->abandonConfirmation($peer, $generation, $id);
+                return false;
+            }
             if (!self::validId($reply['player_id'] ?? null)) {
                 return false;
             }
-        }
-        return (bool) $this->locked($peer, function () use ($peer, $auth, $row, $id, $visitor, $reply) {
-            if ($this->pending($peer, $auth) !== $row) {
+            // If delivery took the lease first, the peer may already have revoked the link.
+            if (!$this->clearNotification($peer, $generation, $id, $expiry)) {
+                $this->abandonConfirmation($peer, $generation, $id);
                 return false;
             }
-            if ($visitor) {
-                $this->activate($peer, $id, $reply['player_id'], $auth['id']);
-            } else {
-                $this->store->query("UPDATE lanparty_links SET state='approved' WHERE peer=? AND link_id=?", [$peer,$id]);
-            }
+            $this->activate($peer, $id, $reply['player_id'], $auth['id']);
             return true;
         });
     }
@@ -205,18 +240,63 @@ final class IdentityLink
         });
     }
 
-    private function notify(string $peer, string $generation, string $id): void
+    /** Reconcile abandoned visitor claims even when the original session is gone. */
+    public function expireClaims(int $user): void
     {
-        (new PeerOutbox($this->store))->enqueue($peer, $generation, 'link.revoke', ['link_id'=>$id],
-            bin2hex(random_bytes(16)), $this->now());
+        $claims = $this->store->query("SELECT peer,generation,link_id FROM lanparty_links
+            WHERE user_id=? AND state='claimed' AND home=peer AND (expires_at<=? OR local_name<>?)",
+            [$user,$this->now(),$this->username($user) ?? ''])->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($claims as $claim) {
+            $this->locked($claim['peer'], function ($generation) use ($claim) {
+                if ($generation === $claim['generation']) {
+                    $this->abandonConfirmation($claim['peer'], $generation, $claim['link_id']);
+                }
+            });
+        }
     }
 
-    private function discardPending(string $peer, string $generation, int $user): void
+    private static function revokeId(string $id): string
+    {
+        return hash('sha256', 'link.revoke:'.$id);
+    }
+
+    private function abandonConfirmation(string $peer, string $generation, string $id): void
+    {
+        $this->store->query("DELETE FROM lanparty_links WHERE peer=? AND generation=? AND link_id=? AND state='claimed' AND home=peer",
+            [$peer,$generation,$id]);
+        // A competing successful tab has already removed the scheduled revoke.
+        $this->store->query("UPDATE lanparty_outbox SET due_at=? WHERE peer=? AND generation=? AND operation_id=? AND operation='link.revoke'",
+            [$this->now(),$peer,$generation,self::revokeId($id)]);
+    }
+
+    private function clearNotification(string $peer, string $generation, string $id, ?int $dueAt = null): bool
+    {
+        $sql = "DELETE FROM lanparty_outbox WHERE peer=? AND generation=? AND operation_id=? AND operation='link.revoke'";
+        $params = [$peer,$generation,self::revokeId($id)];
+        if ($dueAt !== null) {
+            $sql .= ' AND due_at=?';
+            $params[] = $dueAt;
+        }
+        return $this->store->query($sql, $params)->rowCount() === 1;
+    }
+
+    private function notify(string $peer, string $generation, string $id, ?int $revokedAt = null, ?int $dueAt = null): void
+    {
+        $this->clearNotification($peer, $generation, $id);
+        $payload = ['link_id'=>$id];
+        if ($revokedAt !== null) {
+            $payload['revoked_at'] = $revokedAt;
+        }
+        (new PeerOutbox($this->store))->enqueue($peer, $generation, 'link.revoke', $payload,
+            self::revokeId($id), $dueAt ?? $this->now());
+    }
+
+    private function discardPending(string $peer, string $generation, int $user, ?int $cutoff = null): void
     {
         $where = " WHERE peer=? AND user_id=? AND state IN ('offered','claimed','approved')";
         $pending = $this->store->query('SELECT * FROM lanparty_links'.$where, [$peer,$user])->fetch(PDO::FETCH_ASSOC);
-        if ($pending) {
-            $this->store->query('DELETE FROM lanparty_links'.$where, [$peer,$user]);
+        if ($pending && ($cutoff === null || $pending['changed_at'] <= $cutoff)) {
+            $this->store->query('DELETE FROM lanparty_links WHERE link_id=?', [$pending['link_id']]);
             if ($pending['generation'] === $generation && $pending['state'] !== 'offered') {
                 $this->notify($peer, $generation, $pending['link_id']);
             }
@@ -229,29 +309,30 @@ final class IdentityLink
             if (($this->active($peer, $user)['link_id'] ?? null) !== $id) {
                 return false;
             }
-            $this->revoke($peer, $id, $generation, true);
+            $now = $this->now();
+            $this->revoke($peer, $id, $generation, $now);
+            $this->notify($peer, $generation, $id, $now);
             return true;
         });
     }
 
-    private function revoke(string $peer, string $id, string $generation, bool $notify, ?string $replacement = null): void
+    private function revoke(string $peer, string $id, string $generation, ?int $revokedAt): void
     {
         $this->store->query("DELETE FROM lanparty_links WHERE peer=? AND generation=? AND link_id=?
             AND state IN ('offered','claimed','approved')", [$peer,$generation,$id]);
-        $changed = $this->store->query("UPDATE lanparty_links SET state='revoked',changed_at=?
-            WHERE peer=? AND generation=? AND link_id=? AND state<>'revoked'", [$this->now(),$peer,$generation,$id]);
+        // Delivery can lag a newer sign-in. Never move the cutoff before activation or into the future.
+        $cutoff = min($revokedAt ?? 0, $this->now());
+        $changed = $this->store->query("UPDATE lanparty_links SET state='revoked',
+            changed_at=CASE WHEN changed_at<? THEN ? ELSE changed_at END
+            WHERE peer=? AND generation=? AND link_id=? AND state='active'", [$cutoff,$cutoff,$peer,$generation,$id]);
         if (!$changed->rowCount()) {
             return;
         }
-        if ($replacement === null) {
-            $user = $this->store->query('SELECT user_id FROM lanparty_links WHERE peer=? AND link_id=?',
-                [$peer,$id])->fetchColumn();
-            $this->discardPending($peer, $generation, $user);
+        if ($revokedAt !== null) {
+            $user = $this->store->query('SELECT user_id FROM lanparty_links WHERE link_id=?', [$id])->fetchColumn();
+            $this->discardPending($peer, $generation, $user, $cutoff);
         }
         $this->store->query('DELETE FROM lanparty_grants WHERE link_id=?', [$id]);
-        if ($notify) {
-            $this->notify($peer, $generation, $id);
-        }
     }
 
     private function activate(string $peer, string $id, string $player, int $user): void
@@ -259,7 +340,8 @@ final class IdentityLink
         // A fresh pair of sign-ins can replace a link whose cancellation is still in flight.
         $old = $this->active($peer, $user);
         if ($old) {
-            $this->revoke($peer, $old['link_id'], $old['generation'], true, $id);
+            $this->revoke($peer, $old['link_id'], $old['generation'], null);
+            $this->notify($peer, $old['generation'], $old['link_id']);
         }
         $this->store->query("UPDATE lanparty_links SET state='active', player_id=?, changed_at=? WHERE peer=? AND link_id=?",
             [$player, $this->now(), $peer, $id]);
@@ -286,9 +368,10 @@ final class IdentityLink
     public function register(PeerDispatcher $dispatcher): void
     {
         $dispatcher->register('link.revoke',
-            fn ($peer, $p) => count($p) === 1 && self::validId($p['link_id'] ?? null),
+            fn ($peer, $p) => self::validId($p['link_id'] ?? null) && (count($p) === 1
+                || (count($p) === 2 && is_int($p['revoked_at'] ?? null) && $p['revoked_at'] > 0)),
             function ($peer, $p) {
-                $this->revoke($peer, $p['link_id'], $this->directory->generation($peer), false);
+                $this->revoke($peer, $p['link_id'], $this->directory->generation($peer), $p['revoked_at'] ?? null);
                 return ['ok'=>true];
             });
         $offer = fn ($peer, $p) => $this->homeRequest($peer, self::linkId($this->directory->origin, $peer, $p['code']));

@@ -83,7 +83,8 @@ class Plugin extends Base
         $this->route->addRoute('lanparty/peers/update', 'LanPartyPeersController', 'update', 'LanParty');
         $this->applicationAccessMap->add('LanPartyPeersController', '*', Role::APP_ADMIN);
         $this->container['lanpartyIdentity'] = fn ($c) => new IdentityLink($c['lanpartyPeers'], $c['lanpartyDirectory']);
-        $this->on('auth.success', [IdentityLink::class, 'onSignIn']);
+        // Base::on drops the event, including the authentication provider.
+        $this->dispatcher->addListener('auth.success', fn ($event) => IdentityLink::onSignIn($this->container, $event));
         $this->route->addRoute('lanparty/identity', 'LanPartyIdentityController', 'index', 'LanParty');
         $this->route->addRoute('lanparty/identity/update', 'LanPartyIdentityController', 'update', 'LanParty');
         $this->container['lanpartySync'] = fn ($c) => new SaveSync(

@@ -55,6 +55,7 @@ final class LanPartyIdentityController extends BaseController
     {
         $copy = require __DIR__.'/../Locale/en_US/federation.php';
         $origin = $this->lanpartyDirectory->origin;
+        $this->lanpartyIdentity->expireClaims($this->userSession->getId());
         $hosts = [];
         foreach ($this->lanpartyDirectory->active() as $host) {
             $hosts[$host] = [
