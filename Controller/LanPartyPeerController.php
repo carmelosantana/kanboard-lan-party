@@ -18,6 +18,10 @@ final class LanPartyPeerController extends BaseController
             $this->response->json(['error'=>'forbidden'], 403);
             return;
         }
+        if ((int) $this->request->getServerVariable('CONTENT_LENGTH') > PeerDispatcher::MAX_BYTES) {
+            $this->response->json(['error'=>'too_large'], 413);
+            return;
+        }
         $body = file_get_contents('php://input', false, null, 0, PeerDispatcher::MAX_BYTES + 1);
         try {
             $result = $this->lanpartyDispatcher->receive($peer, (string) $body, time());
