@@ -181,6 +181,17 @@ final class PeerTransportTest extends Base
         $this->assertSame(0, $this->calls);
     }
 
+    public function testHandlerFailureRollsBackWithoutFreezingTheFailure(): void
+    {
+        $this->peerDispatcher->register('test.retry', fn () => true, function () {
+            $this->store->query("INSERT INTO lanparty_peer_games VALUES ('b','pop','https://pub.example/pop','[]')");
+            return ++$this->calls === 1 ? ['error'=>'unavailable'] : ['ok'=>true];
+        });
+        $this->assertSame(['error'=>'unavailable'], $this->exchange(['operation'=>'test.retry']));
+        $this->assertSame(0, (int) $this->store->query('SELECT COUNT(*) FROM lanparty_peer_games')->fetchColumn());
+        $this->assertSame(['ok'=>true], $this->exchange(['operation'=>'test.retry','nonce'=>'another']));
+    }
+
     public function testConcurrentRetriesSerializeThroughTwoConnections(): void
     {
         if (DB_DRIVER !== 'sqlite' || !function_exists('proc_open')) {

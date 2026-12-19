@@ -72,7 +72,14 @@ final class PeerDispatcher
                     ? json_decode($receipt['result_json'], true, 64, JSON_THROW_ON_ERROR)
                     : ['error' => 'conflict'];
             }
+            // Keep the nonce consumed, but let a fresh request retry a failed operation.
+            $this->store->query('SAVEPOINT lanparty_apply');
             $result = $apply($identity, $payload);
+            if (isset($result['error'])) {
+                $this->store->query('ROLLBACK TO SAVEPOINT lanparty_apply');
+                return $result;
+            }
+            $this->store->query('RELEASE SAVEPOINT lanparty_apply');
             $this->store->query('INSERT INTO lanparty_receipts (peer,generation,operation_id,request_hash,result_json)
                 VALUES (?,?,?,?,?)', [...$id, $hash, json_encode($result, JSON_THROW_ON_ERROR)]);
             return $result;
