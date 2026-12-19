@@ -1,11 +1,10 @@
 <?php
 
 /**
- * Localized English (en_US) UI string catalog for planned LAN Party Federation v1 screens.
+ * Localized English (en_US) UI string catalog for LAN Party Federation v1 screens.
  *
- * Status: Planned copy for future UI (Kanboard #8115 / #8159).
- * This file returns a plain-text PHP associative array keyed by stable dot-separated names
- * and introduces no runtime behavior. Keep values plain text (no HTML tags, no lone `%`).
+ * This file returns a plain-text PHP associative array keyed by stable dot-separated names.
+ * Keep values plain text (no HTML tags, no lone `%`).
  */
 return [
     // General federation status & local-only mode
@@ -32,7 +31,7 @@ return [
     'peers.field.invitation' => 'Pairing invitation',
     'peers.field.invitation_help' => 'Paste an expiring pairing invitation received out of band from the peer operator.',
     'peers.field.fingerprint' => 'Client certificate fingerprint',
-    'peers.field.fingerprint_help' => 'Verify this SHA-256 certificate fingerprint out of band with the peer operator before approving.',
+    'peers.field.fingerprint_help' => 'I verified this peer\'s client certificate fingerprint out of band and configured it at the TLS terminator.',
     'peers.field.generation' => 'Pairing generation',
     'peers.status.pending' => 'Pending mutual approval',
     'peers.status.pending_help' => 'No game list or player information is shared until the other operator also approves this host.',
@@ -45,10 +44,12 @@ return [
     'peers.revoke.confirm_body' => 'Revoking immediately stops all remote exchanges and grants for this peer, notifies them when reachable, and keeps local play intact. Reconnecting requires fresh approval from both operators.',
     'peers.revoke.done' => 'Peer %s has been revoked. Remove its client certificate from your TLS terminator as well.',
     'peers.outbox.pending' => '%d pending outbound deliveries queued for retry.',
+    'peers.outbox.failed' => '%d halted outbound operations failed permanently and are not retried automatically.',
     'peers.outbox.empty' => 'No pending outbound deliveries.',
     'peers.outbox.retried' => 'Pending outbound deliveries were retried.',
     'peers.games.heading' => 'Mapped shared games',
     'peers.games.intro' => 'Only games explicitly mapped to a publisher HTTPS game ID and opted in are advertised to approved peers. Disabled and private games stay hidden.',
+    'peers.games.help' => 'Enter a publisher HTTPS game ID and a comma-separated list of supported protocol versions, then save to opt a game in. Leave the publisher HTTPS game ID blank and save to remove a mapping.',
     'peers.games.field.publisher_id' => 'Publisher HTTPS game ID',
     'peers.games.field.local_game' => 'Local installed game',
     'peers.games.field.protocols' => 'Supported protocol versions',

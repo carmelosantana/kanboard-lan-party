@@ -7,6 +7,7 @@ use Kanboard\Plugin\LanParty\Api\LanPartyProcedure;
 use Kanboard\Plugin\LanParty\Helper\LanPartyKitHelper;
 use Kanboard\Plugin\LanParty\Model\GameRegistry;
 use Kanboard\Plugin\LanParty\Model\PeerStore;
+use Kanboard\Plugin\LanParty\Model\PeerDirectory;
 use Kanboard\Plugin\LanParty\Model\PeerDispatcher;
 use Kanboard\Plugin\LanParty\Model\PeerTransport;
 use Kanboard\Plugin\LanParty\Model\PeerOutbox;
@@ -73,8 +74,15 @@ class Plugin extends Base
         $this->container['lanpartyPeers'] = fn ($c) => new PeerStore($c['db']->getConnection());
         $this->container['lanpartyTransport'] = fn () => new PeerTransport((string) getenv('LANPARTY_ORIGIN'));
         $this->container['lanpartyOutbox'] = fn ($c) => new PeerOutbox($c['lanpartyPeers']);
+        $this->container['lanpartyDirectory'] = fn ($c) => new PeerDirectory(
+            $c['lanpartyPeers'], (string) getenv('LANPARTY_ORIGIN'), $c['lanpartyTransport'], fn () => $c['gameRegistry']->all()
+        );
+        $this->route->addRoute('lanparty/peers', 'LanPartyPeersController', 'index', 'LanParty');
+        $this->route->addRoute('lanparty/peers/update', 'LanPartyPeersController', 'update', 'LanParty');
+        $this->applicationAccessMap->add('LanPartyPeersController', '*', Role::APP_ADMIN);
         $this->container['lanpartyDispatcher'] = function ($c) {
             $dispatcher = new PeerDispatcher($c['lanpartyPeers'], (string) getenv('LANPARTY_ORIGIN'));
+            $c['lanpartyDirectory']->register($dispatcher);
             return $dispatcher;
         };
         $this->route->addRoute('lanparty/federation/v1/exchange', 'LanPartyPeerController', 'exchange', 'LanParty');

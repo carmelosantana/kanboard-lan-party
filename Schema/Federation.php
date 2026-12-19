@@ -11,6 +11,8 @@ function createPeerTables(PDO $pdo): void
     $tables = [
         'peers' => 'peer VARCHAR(255) PRIMARY KEY, generation VARCHAR(64) NOT NULL,
             approved SMALLINT NOT NULL DEFAULT 0, revoked SMALLINT NOT NULL DEFAULT 0',
+        'pairings' => 'peer VARCHAR(255) NOT NULL, generation VARCHAR(64) NOT NULL,
+            expires_at BIGINT NOT NULL, PRIMARY KEY(peer,generation)',
         'peer_games' => 'peer VARCHAR(255) NOT NULL, slug VARCHAR(32) NOT NULL,
             game_id VARCHAR(512) NOT NULL, protocols TEXT NOT NULL, PRIMARY KEY(peer,slug)',
         'nonces' => 'peer VARCHAR(255) NOT NULL, generation VARCHAR(64) NOT NULL,

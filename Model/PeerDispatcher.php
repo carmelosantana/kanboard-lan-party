@@ -14,7 +14,12 @@ final class PeerDispatcher
 
     public function register(string $operation, callable $authorize, callable $apply): void
     {
-        $this->handlers[$operation] = [$authorize, $apply];
+        $this->handlers[$operation] = [$authorize, $apply, false];
+    }
+
+    public function registerRead(string $operation, callable $authorize, callable $read): void
+    {
+        $this->handlers[$operation] = [$authorize, $read, true];
     }
 
     public function receive(string $identity, string $body, int $now): array
@@ -49,11 +54,11 @@ final class PeerDispatcher
         return $this->store->transaction(function () use ($message, $identity, $now, $op, $wire) {
             $key = [$identity, $message['generation']];
             $peer = $this->store->lockPeer($identity);
-            [$authorize, $apply] = $this->handlers[$op];
+            [$authorize, $apply, $readOnly] = $this->handlers[$op];
             $payload = $message['payload'];
             if (!$peer || $peer['generation'] !== $key[1] || ($peer['revoked'] && $op !== 'peer.revoke')
                 || (!$peer['approved'] && !in_array($op, ['peer.approve', 'peer.revoke'], true))
-                || !$authorize($identity, $payload)) {
+                || !$authorize($identity, $payload, $now)) {
                 return ['error' => 'forbidden'];
             }
             $this->store->query('DELETE FROM lanparty_nonces WHERE peer=? AND expires_at<=?', [$identity, $now]);
@@ -63,6 +68,10 @@ final class PeerDispatcher
             }
             $this->store->query('INSERT INTO lanparty_nonces (peer,generation,nonce,expires_at) VALUES (?,?,?,?)',
                 [...$nonceKey, $message['expires_at']]);
+            // Always re-read live state. In particular, private saves must never enter receipts.
+            if ($readOnly) {
+                return $apply($identity, $payload);
+            }
             $id = [...$key, $message['operation_id']];
             $hash = hash('sha256', json_encode([$op, $wire->payload], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
             $receipt = $this->store->query('SELECT request_hash,result_json FROM lanparty_receipts
