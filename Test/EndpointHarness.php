@@ -14,7 +14,7 @@ trait EndpointHarness
     {
         // Release services that hold a raw PDO before Base recreates the PostgreSQL database.
         foreach ($this->container->keys() as $service) {
-            if (str_starts_with((string) $service, 'lanparty')) {
+            if (str_starts_with((string) $service, 'lanparty') || str_starts_with((string) $service, 'pilot')) {
                 unset($this->container[$service]);
             }
         }
