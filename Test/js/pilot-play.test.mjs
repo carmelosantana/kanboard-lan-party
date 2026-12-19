@@ -47,7 +47,7 @@ test('standalone pilot escapes settings, isolates direct assets and discloses IP
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const start = {turn: 0, positions: [0, 0], target: 10, winner: null};
 
-async function play({slug = 'turn-race', seat = 0, policy, stun, respond, Peer}) {
+async function play({slug = 'turn-race', seat = 0, policy, stun, respond, Peer, observe = false}) {
     const html = render(slug, seat, policy, stun);
     const elements = {};
     for (const [tag, id] of html.matchAll(/<[^>]* id="([^"]+)"[^>]*>/g)) {
@@ -73,6 +73,12 @@ async function play({slug = 'turn-race', seat = 0, policy, stun, respond, Peer})
             return {ok: true, json: async () => ({ok: true, state: null, consent: null, ...await respond(fields)})};
         },
     };
+    if (observe) {
+        const observer = new URL('../browser-observer.js', pilot);
+        sandbox.URL = URL;
+        sandbox.location = {href: 'https://host.test/lanparty/pilot/direct'};
+        vm.runInNewContext(readFileSync(observer, 'utf8'), sandbox);
+    }
     for (const [, path] of html.matchAll(/src="plugins\/LanPartyPilot\/([^"]+)"/g)) {
         const file = new URL(path, pilot);
         assert.ok(existsSync(file), 'missing asset ' + path);
@@ -80,7 +86,7 @@ async function play({slug = 'turn-race', seat = 0, policy, stun, respond, Peer})
     }
     await settle();
     return {
-        elements, requests, timers, window,
+        elements, requests, timers, window, counts: sandbox.lanPartyPilotCounts,
         async tick() {
             const [fn] = [...timers].sort((a,b) => a[1] - b[1])[0];
             timers.delete(fn);
@@ -148,12 +154,17 @@ async function direct(respond, options = {}) {
         send: value => sent.push(JSON.parse(value)),
         close() { this.readyState = 'closed'; },
     };
-    class Peer {
-        constructor(config) { this.config = config; this.iceGatheringState = 'complete'; peers.push(this); }
+    class Peer extends EventTarget {
+        constructor(config) { super(); this.config = config; this.iceGatheringState = 'complete'; peers.push(this); }
         createDataChannel() { return channel; }
         async createOffer() { return offer; }
         async createAnswer() { return answer; }
-        async setLocalDescription(value) { this.localDescription = value; }
+        async setLocalDescription(value) {
+            this.localDescription = value;
+            this.iceGatheringState = 'gathering';
+            this.dispatchEvent(new Event('icegatheringstatechange'));
+            this.iceGatheringState = 'complete';
+        }
         async setRemoteDescription(value) { this.remoteDescription = value; }
         close() { this.closed = true; }
     }
@@ -371,4 +382,21 @@ test('a departed guest cannot leave the previous server turn playable for the ow
     assert.equal(elements['step-1'].disabled, true);
     assert.equal(timers.size, 0);
     assert.match(elements.status.textContent, /room is currently unavailable/);
+});
+
+test('pilot observer separates one vote from the game’s authorized offer', async () => {
+    let status = {...consent, votes: 1, authorized: false};
+    const {click, tick, counts} = await direct(() => ({state: start, consent: status}), {observe: true});
+    await click('accept');
+    const events = ['peerConnections', 'candidateGatherings', 'negotiations', 'signalingSends'];
+    for (const key of events) {
+        assert.equal(counts()[key], 0);
+        assert.equal(counts()[key + 'After'], 0);
+    }
+    status = consent;
+    await tick();
+    for (const key of events) {
+        assert.equal(counts()[key], 0);
+        assert.equal(counts()[key + 'After'], 1);
+    }
 });
