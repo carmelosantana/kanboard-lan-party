@@ -35,6 +35,14 @@ final class PeerTransportTest extends Base
         });
     }
 
+    protected function tearDown(): void
+    {
+        // The database is dropped between PostgreSQL cases. Release all PDO owners first.
+        unset($this->peerDispatcher, $this->store);
+        $this->deliveries = [];
+        parent::tearDown();
+    }
+
     private function exchange(array $changes = [], string $peer = self::A): array
     {
         $request = [
