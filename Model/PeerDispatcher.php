@@ -23,6 +23,10 @@ final class PeerDispatcher
             return ['error' => 'too_large'];
         }
         try {
+            $wire = json_decode($body, false, 64, JSON_THROW_ON_ERROR);
+            if (!is_object($wire) || !is_object($wire->payload ?? null)) {
+                return ['error' => 'bad_request'];
+            }
             $message = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return ['error' => 'bad_request'];
@@ -42,12 +46,12 @@ final class PeerDispatcher
             || $message['expires_at'] <= $now || $message['expires_at'] > $now + 120 || !isset($this->handlers[$op])) {
             return ['error' => 'forbidden'];
         }
-        return $this->store->transaction(function () use ($message, $identity, $now, $op) {
+        return $this->store->transaction(function () use ($message, $identity, $now, $op, $wire) {
             $key = [$identity, $message['generation']];
             $peer = $this->store->lockPeer($identity);
             [$authorize, $apply] = $this->handlers[$op];
             $payload = $message['payload'];
-            if (!$peer || $peer['generation'] !== $key[1] || $peer['revoked']
+            if (!$peer || $peer['generation'] !== $key[1] || ($peer['revoked'] && $op !== 'peer.revoke')
                 || (!$peer['approved'] && !in_array($op, ['peer.approve', 'peer.revoke'], true))
                 || !$authorize($identity, $payload)) {
                 return ['error' => 'forbidden'];
@@ -60,7 +64,7 @@ final class PeerDispatcher
             $this->store->query('INSERT INTO lanparty_nonces (peer,generation,nonce,expires_at) VALUES (?,?,?,?)',
                 [...$nonceKey, $message['expires_at']]);
             $id = [...$key, $message['operation_id']];
-            $hash = hash('sha256', json_encode([$op, $payload], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+            $hash = hash('sha256', json_encode([$op, $wire->payload], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
             $receipt = $this->store->query('SELECT request_hash,result_json FROM lanparty_receipts
                 WHERE peer=? AND generation=? AND operation_id=?', $id)->fetch(\PDO::FETCH_ASSOC);
             if ($receipt) {

@@ -5,7 +5,7 @@ use JsonException;
 
 final class PeerTransport
 {
-    public function __construct(private readonly string $origin)
+    public function __construct(private readonly string $origin, private readonly ?\Closure $deliver = null)
     {
     }
 
@@ -19,22 +19,28 @@ final class PeerTransport
             && $origin === 'https://'.$host.($port === null ? '' : ':'.$port);
     }
 
-    public function send(array $row): bool
+    public function exchange(array $row): array
     {
         $cert = getenv('LANPARTY_CLIENT_CERT');
         $key = getenv('LANPARTY_CLIENT_KEY');
-        if (!$cert || !$key || !function_exists('curl_init') || !self::validOrigin($this->origin)
+        if (!self::validOrigin($this->origin)
             || !self::validOrigin($row['peer'])) {
-            return false;
+            return ['error'=>'unavailable'];
         }
         try {
             $body = json_encode([
                 'version'=>1, 'sender'=>$this->origin, 'recipient'=>$row['peer'], 'generation'=>$row['generation'],
                 'operation'=>$row['operation'], 'operation_id'=>$row['operation_id'], 'nonce'=>bin2hex(random_bytes(24)),
-                'expires_at'=>time()+60, 'payload'=>json_decode($row['payload'], false, 64, JSON_THROW_ON_ERROR),
+                'expires_at'=>time()+60, 'payload'=>(object) json_decode($row['payload'], false, 64, JSON_THROW_ON_ERROR),
             ], JSON_THROW_ON_ERROR);
             if (strlen($body) > PeerDispatcher::MAX_BYTES) {
-                return false;
+                return ['error'=>'too_large'];
+            }
+            if ($this->deliver) {
+                return ($this->deliver)($row['peer'], $body);
+            }
+            if (!$cert || !$key || !function_exists('curl_init')) {
+                return ['error'=>'unavailable'];
             }
             $response = '';
             $client = curl_init($row['peer'].'/lanparty/federation/v1/exchange');
@@ -50,13 +56,19 @@ final class PeerTransport
                     return strlen($chunk);
                 },
             ]);
-            if (!curl_exec($client) || curl_getinfo($client, CURLINFO_RESPONSE_CODE) !== 200) {
-                return false;
+            if (!curl_exec($client)) {
+                return ['error'=>'unavailable'];
+            }
+            $status = curl_getinfo($client, CURLINFO_RESPONSE_CODE);
+            if ($status !== 200) {
+                return ['error'=>match ($status) {
+                    400 => 'bad_request', 413 => 'too_large', 409 => 'conflict', default => 'unavailable',
+                }];
             }
             $reply = json_decode($response, true, 64, JSON_THROW_ON_ERROR);
-            return ($reply['ok'] ?? false) === true;
+            return is_array($reply) && ($reply['ok'] ?? false) === true ? $reply : ['error'=>'unavailable'];
         } catch (JsonException) {
-            return false;
+            return ['error'=>'unavailable'];
         }
     }
 }

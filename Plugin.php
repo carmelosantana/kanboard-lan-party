@@ -80,6 +80,19 @@ class Plugin extends Base
         $this->route->addRoute('lanparty/federation/v1/exchange', 'LanPartyPeerController', 'exchange', 'LanParty');
         $this->applicationAccessMap->add('LanPartyPeerController', 'exchange', Role::APP_PUBLIC);
 
+        $this->on('app.bootstrap', static function ($c) {
+            if (!getenv('LANPARTY_ORIGIN') || strcasecmp($c['router']->getController(), 'LauncherController') !== 0
+                || strcasecmp((string) $c['router']->getPlugin(), 'LanParty') !== 0 || !$c['userSession']->getId()) {
+                return;
+            }
+            register_shutdown_function(static function () use ($c) {
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                }
+                $c['lanpartyOutbox']->onActivity($c['lanpartyTransport'], time());
+            });
+        });
+
         // JSON endpoints for the game bridge (frozen paths).
         $this->route->addRoute('lanparty/score', 'ScoreController', 'submit', 'LanParty');
         $this->route->addRoute('lanparty/scores/:slug', 'ScoreController', 'board', 'LanParty');
