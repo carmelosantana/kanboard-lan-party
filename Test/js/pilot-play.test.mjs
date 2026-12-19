@@ -5,7 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const pilot = new URL('../../tools/pilot/LanPartyPilot/', import.meta.url);
-function render(slug, seat = 0, policy = 'direct') {
+function render(slug, seat = 0, policy = 'direct', stun = '') {
     assert.ok(existsSync(new URL('Template/play.php', pilot)), 'missing standalone pilot template');
     return execFileSync('php', ['-r', `
         function t($label) { return $label; }
@@ -14,7 +14,7 @@ function render(slug, seat = 0, policy = 'direct') {
             public function css($path) { return '<link rel="stylesheet" href="'.$path.'">'; }
             public function e($text) { return htmlspecialchars($text, ENT_QUOTES); }
             public function __get($name) { return $this; }
-            public function show($slug, $seat, $policy) {
+            public function show($slug, $seat, $policy, $stun) {
                 $copy = require '../../../Locale/en_US/federation.php';
                 $room = 'a&b"c';
                 $csrf = 'test+csrf';
@@ -22,8 +22,8 @@ function render(slug, seat = 0, policy = 'direct') {
                 $roomUrl = $seat ? '' : '/rooms?id=1&back=1';
                 require 'Template/play.php';
             }
-        })->show($argv[1], (int) $argv[2], $argv[3]);
-    `, slug, seat, policy], { cwd: pilot, encoding: 'utf8' });
+        })->show($argv[1], (int) $argv[2], $argv[3], $argv[4]);
+    `, slug, seat, policy, stun], { cwd: pilot, encoding: 'utf8' });
 }
 
 test('standalone pilot escapes settings, isolates direct assets and discloses IP exposure before consent', () => {
@@ -47,8 +47,8 @@ test('standalone pilot escapes settings, isolates direct assets and discloses IP
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const start = {turn: 0, positions: [0, 0], target: 10, winner: null};
 
-async function play({slug = 'turn-race', seat = 0, policy, respond, Peer}) {
-    const html = render(slug, seat, policy);
+async function play({slug = 'turn-race', seat = 0, policy, stun, respond, Peer}) {
+    const html = render(slug, seat, policy, stun);
     const elements = {};
     for (const [tag, id] of html.matchAll(/<[^>]* id="([^"]+)"[^>]*>/g)) {
         elements[id] = {
@@ -149,7 +149,7 @@ async function direct(respond, options = {}) {
         close() { this.readyState = 'closed'; },
     };
     class Peer {
-        constructor() { this.iceGatheringState = 'complete'; peers.push(this); }
+        constructor(config) { this.config = config; this.iceGatheringState = 'complete'; peers.push(this); }
         createDataChannel() { return channel; }
         async createOffer() { return offer; }
         async createAnswer() { return answer; }
@@ -160,6 +160,19 @@ async function direct(respond, options = {}) {
     const page = await play({slug: 'direct-race', Peer, respond, ...options});
     return {...page, peers, channel, sent, commands: () => page.requests.map(r => r.fields.command)};
 }
+
+test('direct play discloses operator STUN before consent and uses it only after both approve', async () => {
+    const stun = 'stun:stun.example.org:3478';
+    assert.match(render('direct-race', 1, 'direct', stun), /<p>[^<]*stun:stun.example.org:3478[^<]*<\/p>[\s\S]*id="accept"/);
+    assert.doesNotMatch(render('turn-race', 0, 'direct', stun), /stun.example.org/);
+    let status = {...consent, votes: 1, authorized: false};
+    const {click, tick, peers} = await direct(() => ({state: start, consent: status}), {stun});
+    await click('accept');
+    assert.equal(peers.length, 0);
+    status = consent;
+    await tick();
+    assert.equal(peers[0].config.iceServers[0].urls, stun);
+});
 
 test('direct offer waits for local vote plus both approvals, then sends one turn to channel and host', async () => {
     let state = start;

@@ -20,6 +20,7 @@ $messages = array_filter($copy, static fn ($key) =>
 <main id="race" data-slug="<?= $escape($slug) ?>" data-seat="<?= (int) $seat ?>"
       data-room="<?= $escape($room) ?>" data-csrf="<?= $escape($csrf) ?>"
       data-endpoint="<?= $escape($endpoint) ?>" data-policy="<?= $escape($policy) ?>"
+      <?php if ($direct && $stun !== ''): ?>data-stun="<?= $escape($stun) ?>"<?php endif ?>
       data-copy="<?= $escape(json_encode($messages, JSON_THROW_ON_ERROR)) ?>">
     <header>
         <strong><?= $label('pilot.banner.test_only') ?></strong>
@@ -31,6 +32,9 @@ $messages = array_filter($copy, static fn ($key) =>
         <section id="consent" aria-labelledby="disclosure">
             <h2 id="disclosure"><?= $label('webrtc.consent.title') ?></h2>
             <p><?= $label('webrtc.consent.disclosure') ?></p>
+            <?php if ($stun !== ''): ?>
+                <p><?= $escape(sprintf($copy['webrtc.consent.stun'],$stun)) ?></p>
+            <?php endif ?>
             <p><?= $label('webrtc.scores.peer_only_local') ?></p>
             <p id="connection" role="status"></p>
             <div class="actions">

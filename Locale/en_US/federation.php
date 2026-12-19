@@ -182,6 +182,7 @@ return [
     // Direct WebRTC IP exposure disclosure & unanimous consent / decline copy (Kanboard #8123)
     'webrtc.consent.title' => 'Direct peer-to-peer connection disclosure',
     'webrtc.consent.disclosure' => 'This game connects players directly using WebRTC without a relay server. Other players in this room may learn your IP address. Room admission and friendship do not count as consent. No direct connection, candidate gathering, or signaling starts until every player in the current room explicitly consents.',
+    'webrtc.consent.stun' => 'After every player agrees, this host also uses the operator-configured STUN server %s to assist direct connection setup. That server can learn your network and IP address once setup starts. STUN is not a relay server, and other players in this room can still learn your IP address.',
     'webrtc.consent.accept' => 'I understand and consent to direct connection',
     'webrtc.consent.decline' => 'Decline direct connection and leave',
     'webrtc.consent.withdraw' => 'Withdraw consent and leave',

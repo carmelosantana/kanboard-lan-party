@@ -145,6 +145,7 @@
             if (!approved) return;
             peer = LanPartyDirect.create({
                 policy: config.policy,
+                iceServers: config.stun ? [{urls: config.stun}] : [],
                 status: async () => update(await post('status')),
                 send: message => post('send', {attempt, message: JSON.stringify(message)}),
                 receive: async () => (await post('receive', {attempt})).message,
@@ -188,7 +189,7 @@
     }));
     byId('leave').addEventListener('click', () => leave());
     if (direct) {
-        if (config.policy !== 'direct') return leave('webrtc.relay_only.unavailable');
+        if (config.policy !== 'direct') return leave(config.policy === 'relay-only' ? 'webrtc.relay_only.unavailable' : 'rooms.state.unavailable');
         byId('accept').addEventListener('click', accept);
         byId('decline').addEventListener('click', () => leave('webrtc.consent.declined', 'decline'));
         byId('withdraw').addEventListener('click', () => {

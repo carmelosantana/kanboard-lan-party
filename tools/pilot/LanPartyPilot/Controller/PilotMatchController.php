@@ -2,6 +2,7 @@
 namespace Kanboard\Plugin\LanPartyPilot\Controller;
 
 use Kanboard\Controller\BaseController;
+use Kanboard\Plugin\LanPartyPilot\Model\PilotSignaling;
 use Kanboard\Core\Controller\AccessForbiddenException;
 
 final class PilotMatchController extends BaseController
@@ -82,16 +83,26 @@ final class PilotMatchController extends BaseController
             ['plugin'=>'LanPartyPilot','room'=>$room]));
     }
 
+    private function directPolicy(): array
+    {
+        $policy = (string) getenv('LANPARTY_PILOT_POLICY');
+        if ($policy === 'relay-only') {
+            return ['relay-only',''];
+        }
+        $stun = PilotSignaling::stun((string) getenv('LANPARTY_PILOT_STUN'));
+        return $stun !== null && in_array($policy,['','direct'],true) ? ['direct',$stun] : ['disabled',''];
+    }
+
     private function page(string $slug,string $room,int $seat): void
     {
         $copy = $this->lanpartyCopy;
         $csrf = $this->token->getReusableCSRFToken();
         $endpoint = $this->helper->url->to('PilotMatchController','action',['plugin'=>'LanPartyPilot']);
-        $policy = getenv('LANPARTY_PILOT_POLICY') === 'relay-only' ? 'relay-only' : 'direct';
+        [$policy,$stun] = $slug === 'direct-race' ? $this->directPolicy() : ['server',''];
         $roomUrl = $seat === 0 ? $this->helper->url->to('LanPartyRoomController','index',['plugin'=>'LanParty','slug'=>$slug]) : '';
         $this->response->withHeader('Cache-Control','no-store');
         $this->response->html($this->template->render('LanPartyPilot:play',
-            compact('copy','slug','room','seat','csrf','endpoint','policy','roomUrl')));
+            compact('copy','slug','room','seat','csrf','endpoint','policy','stun','roomUrl')));
     }
 
     public function action(): void
@@ -144,7 +155,7 @@ final class PilotMatchController extends BaseController
         $consent = null;
         $extra = [];
         if ($direct) {
-            if (getenv('LANPARTY_PILOT_POLICY') === 'relay-only') {
+            if ($this->directPolicy()[0] !== 'direct') {
                 $this->lanpartyRooms->exit($room,$member);
                 return $error;
             }

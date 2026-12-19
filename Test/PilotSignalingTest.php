@@ -25,6 +25,17 @@ final class PilotSignalingTest extends Base
         }, fn () => $this->now);
     }
 
+    public function testOptionalOperatorStunHasNoImplicitServerOrCredentials(): void
+    {
+        require_once __DIR__.'/../tools/pilot/LanPartyPilot/Model/PilotSignaling.php';
+        $this->assertSame('',PilotSignaling::stun(''));
+        $this->assertSame('stun:stun.example.org:3478',PilotSignaling::stun('stun:stun.example.org:3478'));
+        foreach (['turn:relay.example:3478','stun:user@example.org:3478','stun:host:0','stun:host:65536',
+            'stun:host:3478/path','stun:host:3478?transport=udp','stun:host'] as $bad) {
+            $this->assertNull(PilotSignaling::stun($bad));
+        }
+    }
+
     public function testConsentBeforeSignalingAndRosterChange(): void
     {
         $broker = $this->broker();

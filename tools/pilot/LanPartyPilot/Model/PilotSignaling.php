@@ -15,6 +15,19 @@ final class PilotSignaling
     ) {
     }
 
+    // No third-party service by default. An invalid operator setting disables direct play.
+    public static function stun(string $url): ?string
+    {
+        if ($url === '') {
+            return '';
+        }
+        if (!preg_match('~^stun:([a-zA-Z0-9.-]+):([1-9][0-9]{0,4})$~D',$url,$parts)
+            || !filter_var($parts[1],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME) || (int) $parts[2] > 65535) {
+            return null;
+        }
+        return $url;
+    }
+
     private function query(string $sql, array $args): PDOStatement
     {
         $statement = $this->db->prepare($sql);
