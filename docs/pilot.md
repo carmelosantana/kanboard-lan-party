@@ -1,10 +1,118 @@
 # LAN Party Federation Two-Host Interoperability Pilot
 
-> **Status** No live two-host pilot has run yet ([Kanboard #8159](https://work.beige.codes/task/8159) / #8124). The read-only evidence validator (`tools/pilot/check-evidence.mjs`) and its 67-test synthetic suite (`Test/js/pilot-evidence.test.mjs`) are implemented, while `docs/pilot-results.md` does not yet exist.
+> **Status** **No live two-host pilot has run yet** ([Kanboard #8159](https://work.beige.codes/task/8159) / #8124), and `docs/pilot-results.md` does not yet exist. The federation core (Tasks 3–8, schemas v4–v9 — see [docs/federation-v1.md](federation-v1.md)), the isolated test-only pilot companion ([tools/pilot/LanPartyPilot/Plugin.php](../tools/pilot/LanPartyPilot/Plugin.php), Tasks 9–10), and the read-only evidence validator ([tools/pilot/check-evidence.mjs](../tools/pilot/check-evidence.mjs)) with its 67-test synthetic suite ([Test/js/pilot-evidence.test.mjs](../Test/js/pilot-evidence.test.mjs)) are implemented in the working tree.
 
-A passing synthetic test run never closes the pilot milestone. Acceptance requires a live run on a clean, committed candidate SHA across two independent HTTPS hosts (`A` and `B`) and two separate browser networks, with all central services offline, validated by `tools/pilot/check-evidence.mjs`, and summarized in `docs/pilot-results.md`.
+A passing synthetic test run never closes the pilot milestone. Acceptance requires a live run on a clean, committed candidate SHA across two independent HTTPS hosts (`A` and `B`) and two separate browser networks, with all central services offline, verified through raw case observations, validated by [tools/pilot/check-evidence.mjs](../tools/pilot/check-evidence.mjs), and summarized in `docs/pilot-results.md`.
 
-## 1. Automated Checks & Validator CLI
+## 1. Pilot Companion Installation & Two-Host Prerequisites (Tasks 8–10)
+
+The pilot games (`turn-race` and `direct-race`) live in a **test-only companion plugin** under [tools/pilot/LanPartyPilot/](../tools/pilot/LanPartyPilot/Plugin.php), outside `LanParty/Games/`. Because [Plugin.php](../Plugin.php) scans only `LanParty/Games/*`, default LAN Party installations never load or advertise pilot fixtures.
+
+Provision two independent HTTPS Kanboard installs (`A` and `B`, Kanboard `>= 1.2.47`, PHP `>= 8.4`) with separate databases, separate administration, two linked test player accounts per host plus a third contender identity for seat-race testing, and two separate browser networks. Keep all test accounts, saves, and scores isolated from production data, and keep Planet Beige, Kanworks, hosted account services, and hosted directories offline throughout.
+
+1. **Install `LanParty` and copy `LanPartyPilot` separately under Kanboard's `plugins/` directory**
+   - Install `LanParty` (`>= 0.7.0`, schema v9) at `<PLUGINS_DIR>/LanParty` on both `A` and `B`.
+   - **Copy** `tools/pilot/LanPartyPilot` separately to `<PLUGINS_DIR>/LanPartyPilot` on both `A` and `B` as a **sibling directory** next to `<PLUGINS_DIR>/LanParty` (do not symlink inside `LanParty/` or nest it under `LanParty/Games/`). [tools/pilot/LanPartyPilot/plugin.json](../tools/pilot/LanPartyPilot/plugin.json) requires `LanParty >= 0.7.0`, and [PilotMatchController.php](../tools/pilot/LanPartyPilot/Controller/PilotMatchController.php) loads `LanParty`'s copy catalog relative to sibling plugin paths (`__DIR__.'/../../LanParty/Locale/en_US/federation.php'`).
+   - On load, Kanboard executes pilot schema v1 ([tools/pilot/LanPartyPilot/Schema/Pilot.php](../tools/pilot/LanPartyPilot/Schema/Pilot.php) via `Sqlite.php` / `Mysql.php` / `Postgres.php`), creating the seven pilot tables (`lanparty_pilot_rounds`, `lanparty_pilot_challenges`, `lanparty_pilot_matches`, `lanparty_pilot_proposals`, `lanparty_pilot_turns`, `lanparty_pilot_consent`, `lanparty_pilot_messages`), and [tools/pilot/LanPartyPilot/Plugin.php](../tools/pilot/LanPartyPilot/Plugin.php) registers both games in `$container['lanpartyGames']` and both [Model/GameAdapter.php](../Model/GameAdapter.php) instances in `$container['lanpartyAdapters']`.
+2. **Enable root URL rewriting on both hosts**
+   - Set `define('ENABLE_URL_REWRITE', true);` in Kanboard's `config.php` on both `A` and `B` and route each host at the **root** of its canonical HTTPS origin (for example `https://a.example` and `https://b.example`, with no subpath prefix) through `index.php`.
+   - Both the federation exchange route (`POST /lanparty/federation/v1/exchange`, `Role::APP_PUBLIC`) and the pilot companion routes (`GET/POST /lanparty/pilot/turn`, `POST /lanparty/pilot/turn/enter`, `GET/POST /lanparty/pilot/direct`, `POST /lanparty/pilot/direct/enter`, `POST /lanparty/pilot/action`, where the `enter` and `action` endpoints are `Role::APP_PUBLIC`) require root URL rewriting. [Model/RoomService.php](../Model/RoomService.php) constructs the browser handoff POST target directly as `$peer . $game->handoffPath` (`/lanparty/pilot/turn/enter` or `/lanparty/pilot/direct/enter`), so disabled rewriting or subpath hosting breaks both peer exchange and seat confirmation.
+3. **Configure peer mTLS and environment variables**
+   - Follow [docs/federation-v1.md](federation-v1.md) Sections 2–3 on both hosts: generate dedicated per-origin client keypairs, exchange public PEM certificates and SHA-256 fingerprints out of band, configure each reverse proxy / TLS terminator on `/lanparty/federation/v1/exchange` to require client certificates and pass non-HTTP `LANPARTY_TLS_VERIFY=SUCCESS` and `LANPARTY_TLS_PEER=<exact verified peer HTTPS origin>` (stripping any client-supplied `LANPARTY_TLS_*` headers), and set `LANPARTY_ORIGIN`, `LANPARTY_CLIENT_CERT`, and `LANPARTY_CLIENT_KEY` in PHP's environment.
+   - Leave `LANPARTY_PILOT_POLICY` unset (defaults to `direct`) for standard direct-play trials; see Section 4 for the fail-closed `LANPARTY_PILOT_POLICY=relay-only` check.
+
+## 2. Host Mapping Examples & Pilot Game Setup
+
+Both pilot manifests ([tools/pilot/LanPartyPilot/Games/turn-race/game.json](../tools/pilot/LanPartyPilot/Games/turn-race/game.json) and [tools/pilot/LanPartyPilot/Games/direct-race/game.json](../tools/pilot/LanPartyPilot/Games/direct-race/game.json)) declare `version: "1.0.0"`, `players: {min: 2, max: 2}`, and `scoring: {order: "high", unit: "points", max: 1000, shared: true, deterministic: true, ruleset: "1", modes: [{id: "race", label: "Race"}]}`.
+
+After mutual operator approval under **Settings -> Federated peers** (`GET /lanparty/peers`) starting from empty peer state (`cold-start`), map both enabled pilot games on both hosts `A` and `B` using matching canonical publisher HTTPS game IDs (even when host origins or local URLs differ):
+
+| Local Slug | Example Publisher HTTPS `game_id` (Identical on A & B) | Supported Protocols (Comma-Separated) | Purpose of Each Protocol Token |
+|---|---|---|---|
+| `turn-race` | `https://games.example/turn-race` | `turn-race/1, save/1, score/1` | `turn-race/1`: room adapter, joinable presence, challenges · `save/1`: private save sync · `score/1`: shared standings |
+| `direct-race` | `https://games.example/direct-race` | `direct-race/1, save/1, score/1` | `direct-race/1`: room adapter, joinable presence, challenges · `save/1`: private save sync · `score/1`: shared standings |
+
+- **Protocol mismatch check (`mismatchedJoin=0`)** Temporarily changing one host's game protocol (for example `turn-race/2` instead of `turn-race/1`) causes `RoomService::compatible` and `PeerDirectory::resolve` to fail closed, disabling remote room join and joinable presence while leaving local Play intact.
+- **Additional per-feature opt-ins during the pilot**
+  - **Home identity & shared scores** (`GET /lanparty/identity`): link accounts across `A` and `B` with fresh password or OAuth sign-ins on both hosts, and enable shared score reporting per mapped game (`score.allow`).
+  - **Private save sync** (`GET /lanparty/sync/turn-race` and `GET /lanparty/sync/direct-race`): enable the per-game `save` grant on **both** hosts after verifying reads fail before opt-in.
+  - **Approved score verifier** (`GET /lanparty/peers`): authorize host `A` as a verifier only for `(peer, game_id, ruleset="1")` on the board being checked; verify wrong-ruleset attestations receive no `Verified` badge.
+  - **Friends & Now Playing** (`GET /lanparty/social`): create home player IDs, complete reciprocal friend requests, and opt into Now Playing (`enabled=1`, `hidden=0`).
+
+## 3. Game Launch, Seat Confirmation, Abandon, Expiry, Votes & Consent
+
+### Room Launch, Seat Handoff, Confirmation & Abandon
+
+1. **Owner creates room & launches**
+   - On the room host, the owner opens **Multiplayer room** (`GET /lanparty/room?slug=turn-race` or `slug=direct-race` via [Controller/LanPartyRoomController.php](../Controller/LanPartyRoomController.php) and [Template/launcher/room.php](../Template/launcher/room.php)), creates a room (`command=create`, `capacity=2`, `mode=race`, `autoStart=true`, owner occupies seat `0` as `owner:<user_id>`), optionally sends a room invite to a mutual friend (`command=invite`), and clicks **Play** (`GET /lanparty/pilot/turn?room=<id>` or `/lanparty/pilot/direct?room=<id>`). Opening `/lanparty/pilot/turn` or `/lanparty/pilot/direct` without an owned open room redirects back to `/lanparty/room?slug=<slug>`.
+   - **Deterministic challenge launch** Accepting a challenge on `/lanparty/social` links to `GET /lanparty/game/<slug>?invite=<64-hex>` -> `GET /lanparty/pilot/<turn|direct>?invite=<64-hex>`. [PilotMatchController.php](../tools/pilot/LanPartyPilot/Controller/PilotMatchController.php) verifies `$offer['protocol'] === $slug.'/1'`, renders [Template/challenge.php](../tools/pilot/LanPartyPilot/Template/challenge.php), and on CSRF-checked `POST` creates the room and stores `(room_id, seed, deadline)` in `lanparty_pilot_challenges`. `PilotMatch::admit` refuses admission once `deadline <= time()`.
+2. **Remote player reserves & confirms seat**
+   - On the visiting host, the friend opens `/lanparty/room?slug=<slug>&peer=<room-host>&room=<id>` (from Now Playing or an accepted room invite) and submits **Request seat** (`command=join`). `LanPartyRoomController` stores a 30-second session retry tuple (`lp_room_<sha256>` with `{attempt, proof, expires}`) and calls `RoomService::reserve` (`room.join` carrying `proof_hash = SHA-256(proof)`). Retrying reuses the same `(attempt, proof)` without taking a second seat; a second contender racing for seat `1` receives `conflict` (`409`).
+   - Clicking **Continue to game** submits the hidden-field `POST` form (`room`, `attempt`, `proof` — never placed in URLs, presence, or logs) to `https://<room-host>/lanparty/pilot/<turn|direct>/enter`. [Assets/js/lanparty-room.js](../Assets/js/lanparty-room.js) enforces single submission and counts down the `<= 30`-second hold from `navigation[0].responseStart`, disabling submit once expired.
+   - On the room host, `PilotMatchController::enter` calls `RoomService::redeem($room, $slug, $attempt, $proof)`. Confirmation succeeds at `29` seconds and fails at `30` seconds (reaped automatically by `RoomService::seats`). Inside `SAVEPOINT lanparty_game`, `PilotMatch::admit` creates the `lanparty_pilot_matches` row (seeded target `10 + ord(sha256(seed)[0]) % 5` in `10..14`, roster `['owner:<owner_id>', '<attempt>']`) and `lanparty_pilot_rounds` row. Because `autoStart = true` and `capacity = 2`, confirmation atomically sets `lanparty_rooms.started = 1`, sealing the room.
+   - `PilotSession::admit` ([Model/PilotSession.php](../tools/pilot/LanPartyPilot/Model/PilotSession.php)) stores a 1-hour room-scoped session entry (`lp_pilot_<room>`) on the room host so the visiting player plays seat `1` without needing a Kanboard account on the room host; `PilotSession::member` checks exact room and slug membership so one match session cannot access another room.
+3. **Abandon, decline, leave & expiry timers**
+   - **Pre-confirm abandon or decline** On `/lanparty/room`, clicking **Leave room** (`command=leave` -> `room.leave`) releases the held seat immediately; waiting `>= 30` seconds expires the hold automatically so the next contender can be admitted and late handoff returns HTTP `403`.
+   - **In-game leave & disconnect** All in-game commands target `POST /lanparty/pilot/action` with reusable CSRF, `Cache-Control: no-store`, and `<meta name="referrer" content="no-referrer">` ([Template/play.php](../tools/pilot/LanPartyPilot/Template/play.php)). Clicking **Leave room** (`command=leave`) clears `PilotSession` and invokes `RoomService::exit($room, $member)` (releasing seat `1` or closing the entire room if the owner exits). `PilotMatch::release` deletes `lanparty_pilot_messages`, `lanparty_pilot_consent`, and unfinished `lanparty_pilot_rounds` (`finished_at = 0`).
+   - **Key expiry timers in the working tree**:
+     - `30` s — `RoomService` seat reservation hold (`lanparty_room_members.expires_at` and `lanparty-room.js` countdown).
+     - `60` s — `PilotSignaling` unanimous consent window (`lanparty_pilot_consent.expires_at`).
+     - `60` s — `PilotSignaling` non-trickle SDP message TTL (`lanparty_pilot_messages.expires_at`).
+     - `10` s — `direct-race.js` ICE gathering completion timeout (`iceGatheringState === 'complete'`).
+     - `30` s — `play.js` post-authorization WebRTC data-channel connection timeout (`connectionTimer`).
+     - `1500` ms — `play.js` status polling interval (`AbortSignal.timeout(10000)` per request; owner status polls also refresh Now Playing).
+     - `3600` s (1 hour) — `PilotSession` admitted remote-player session TTL (`lp_pilot_<room>`).
+     - Challenge `deadline` — `PilotMatch::admit` rejects rooms whose challenge deadline has passed.
+
+### Server-Backed Play (`turn-race`) vs Direct Consent, Votes & Signaling (`direct-race`)
+
+- **`turn-race` (server-backed)** [Template/play.php](../tools/pilot/LanPartyPilot/Template/play.php) loads only [turn-race.js](../tools/pilot/LanPartyPilot/Assets/js/turn-race.js) and [play.js](../tools/pilot/LanPartyPilot/Assets/js/play.js) — never `direct-race.js` and never `RTCPeerConnection`. Players alternate turns advancing `1`, `2`, or `3` spaces (`command=move` -> `PilotMatch::move`) against `lanparty_pilot_matches` with atomic `revision` compare-and-set and idempotent turn replay via `lanparty_pilot_turns`.
+- **`direct-race` (direct WebRTC with mandatory unanimous consent)**
+  - **Disclosure before connection** [Template/play.php](../tools/pilot/LanPartyPilot/Template/play.php) renders `webrtc.consent.title`, `webrtc.consent.disclosure` (disclosing IP exposure without a relay and noting that room admission and friendship never imply consent), and `webrtc.scores.peer_only_local`, with **I understand and consent to direct connection** (`accept`), **Decline direct connection and leave** (`decline`), and (after accepting) **Withdraw consent and leave** (`withdraw`).
+  - **Roster-bound votes (`PilotSignaling`)** [Model/PilotSignaling.php](../tools/pilot/LanPartyPilot/Model/PilotSignaling.php) binds each consent attempt to `roster_hash = SHA-256(json_encode([roster.revision, roster.members]))`, generates a 32-hex `attempt`, and sets `expires_at = now + 60`. Each `accept` sets bit `1 << seat`; unanimity requires `votes === 3` and `closed === ''`. Until `authorized === true`, `PilotSignaling::send`, `PilotSignaling::receive`, and `PilotMatchController` (`send`, `receive`, `move`) fail closed (`{"error": "forbidden"}`; non-member calls to `action` return HTTP `403`), and [direct-race.js](../tools/pilot/LanPartyPilot/Assets/js/direct-race.js) constructs zero `RTCPeerConnection` instances, gathers zero ICE candidates, performs zero negotiations, and sends zero signaling messages.
+  - **Decline, withdrawal & timeout**
+    - `decline` or `withdraw`: marks `closed`, clears `votes` and `lanparty_pilot_messages`, and releases the acting member's seat via `RoomService::exit` (incrementing room `revision`). Closing/navigating away (`pagehide`) while voting or connecting fires a `keepalive` `withdraw`.
+    - `timeout` (`now >= expires_at` before `votes === 3`): marks `closed = 'timeout'`, clears `votes` and messages, and releases **both** roster members.
+    - All three outcomes finish with zero WebRTC construction, candidate gathering, negotiation, or signaling sends.
+  - **Roster change** Any change to `roster.revision` or `roster.members` invalidates `roster_hash`; requests for the prior `attempt` return `{"error": "forbidden"}`, `open` deletes old consent/messages and issues a new `attempt` with `votes = 0`, and `play.js` halts with `webrtc.consent.roster_changed`. Prior consents are never reused.
+  - **Authorized signaling & dual-reported backend turns** Only once `authorized === true && votes === 2 && !closed && policy === 'direct'` does seat `0` construct `new RTCPeerConnection({ iceServers: [] })`, open ordered DataChannel `race/1`, wait for non-trickle `iceGatheringState === 'complete'` (up to `10` s), re-check `ready`, and post `{type: 'offer', sdp}` (`<= 32,768` bytes, 60-second TTL in `lanparty_pilot_messages`, never in federation metadata or logs); seat `1` receives the offer and posts `{type: 'answer', sdp}`. Moves travel over the DataChannel (`{turn, step}`, `<= 128` bytes) **and** both players report `(turn, step)` to `POST /lanparty/pilot/action` (`command=move` -> `PilotMatch::direct`). `lanparty_pilot_proposals` tracks a `votes` bitmask per `(match_id, turn_no, step_size)` and advances official match state only when **both** players agree (`votes === 3`). Peer-only claims never advance backend state or export to shared boards.
+
+### Completion Reporting Behavior (`PilotMatch::publish`)
+
+> **Important working-tree behavior** **Only room-owner completion currently reports via local `ScoreService` and pilot save.**
+
+When a match finishes (`state.winner !== null`), `PilotMatchController` calls `RoomService::finish` and then `PilotMatch::publish` ([Model/PilotMatch.php](../tools/pilot/LanPartyPilot/Model/PilotMatch.php)). `PilotMatch::publish` runs idempotently once per round (`lanparty_pilot_rounds.reported = 1`) for **`owner_id` (seat `0`) only**:
+
+- Calls `$container['lanpartyScores']->record($slug, $owner, $score, ...)` with `score = 1000` (owner win) or `900` (owner loss), `mode = 'race'`, `season = '1'`, `run_ref = SHA-256(match_id + '|0')`, `finished_at`, and `attestation = {game_id, ruleset: '1', evidence_ref: run_ref}`. When `score/1` is mapped and the owner opted into shared scores on `/lanparty/identity`, `ScoreService::record` enqueues `score.report` transactionally.
+- Calls `SaveModel::save($owner, $slug, ...)` with JSON `{"run": "<run_ref>", "finished_at": <int>, "seed": "<seed>", "score": <900|1000>, "races": <count>}`.
+- The remote visiting player (seat `1`) is authenticated on the room host solely by `PilotSession` (not a local Kanboard account on the room host) and does **not** trigger a score record or save write on either host.
+- **Pilot execution impact** To exercise `rankings` (`verifiedA=900`, `serverReportedB=1000`, `linkedPlayerRows=2`) and `saves` (`continuedOnB`, `offlineEditB`, `changedA`, `conflict`), run matches with the linked player acting as **room owner on host `A`** (recording `A`'s run/save — e.g., losing `900` on `A` for the verified `900` row) and as **room owner on host `B`** (recording `B`'s run/save — e.g., winning `1000` on `B` for the server-reported `1000` row).
+
+## 4. Browser Policy, Relay-Only Non-Implementation, and Planet Beige Relay Evaluation
+
+### Browser Policy for the Pilot
+
+- Run `browserA` and `browserB` on two separate browser networks using supported browser families (`chrome`, `chromium`, `edge`, `firefox`, `safari` with `major > 0`).
+- **`turn-race` (`server-play`)** Disable WebRTC in the browser (or block `RTCPeerConnection` via browser policy/extension) and confirm `webRtcEnabled=0`, zero peer connections, zero candidate gatherings, zero negotiations, and zero signaling sends while completing the match.
+- **`direct-race` (`direct-play`, refusal, unanswered, withdrawal, roster-change)** Enable direct WebRTC on a direct-capable network between the two separate browser networks. Note that [play.js](../tools/pilot/LanPartyPilot/Assets/js/play.js) does not supply `iceServers` to [direct-race.js](../tools/pilot/LanPartyPilot/Assets/js/direct-race.js), so `RTCPeerConnection` initializes with `{ iceServers: [] }` (non-trickle host candidates only, no STUN/TURN configured in the working tree).
+
+### Relay-Only Mode Is Not Implemented (No Silent Downgrade)
+
+Relay-only WebRTC (TURN) is **not implemented** in this working tree. Setting `LANPARTY_PILOT_POLICY=relay-only` on the room host verifies fail-closed refusal with **zero downgrade to direct play**:
+
+- **Server (`PilotMatchController::play`)** Any `direct-race` action when `LANPARTY_PILOT_POLICY === 'relay-only'` immediately calls `RoomService::exit($room, $member)` (releasing the seat) and returns `{"error": "forbidden"}`.
+- **Client (`play.js` & `direct-race.js`)** When `data-policy !== 'direct'`, `play.js` immediately calls `leave('webrtc.relay_only.unavailable')`, showing *"Relay-only play is currently unavailable. Your seat has been released, and no direct connection was attempted."* without creating an `RTCPeerConnection` or sending signaling.
+
+### Per-Game Optional Relay Evaluation for Planet Beige (Future Decision)
+
+Before opening public multiplayer on `planetbeige.com`, evaluate **relay-only by default** per game for WebRTC titles as a separate future staging decision outside this MVP gate (and separate from ordinary static/iframe games). **No TURN service, vendor purchase, or deployment is implemented or authorized here.** When that evaluation runs:
+
+- Compare a managed TURN service against an operator-run TURN instance in an isolated staging trial, budgeting regional hosting, egress, short-lived room-scoped credential issuance/rotation, abuse controls, retention, and incident response (hiding players' IP addresses from each other while documenting relay-operator metadata visibility and deletion terms).
+- Enforce WebRTC [`iceTransportPolicy: "relay"`](https://www.w3.org/TR/webrtc/#dom-rtcconfiguration-icetransportpolicy) on both ends **before** gathering (a TURN URL alone still allows direct candidates), issue room-scoped credentials only after admission, and exclude IP addresses from application messages and diagnostics.
+- On two independent networks, inspect candidate **types** and selected paths at both ends without recording IPs or SDP through reconnect and ICE restart, and test expired credentials, blocked UDP, and relay outage: the client must show an unavailable state, release the seat, and attempt **zero direct fallback** (switching to direct play requires a new explicit unanimous consent decision under Kanboard #8123).
+- Measure join success, p95 time to first playable action, reconnect success, relayed bytes per player-minute, and projected cost per 1,000 player-hours against direct play, referencing [RFC 8656 (TURN)](https://www.rfc-editor.org/rfc/rfc8656) and [RFC 8828 (WebRTC IP privacy)](https://www.rfc-editor.org/rfc/rfc8828), before choosing a public default.
+
+## 5. Automated Checks & Validator CLI
 
 Run the existing local suites and the read-only validator against the exact candidate commit SHA.
 
@@ -24,7 +132,7 @@ node tools/pilot/check-evidence.mjs "$PILOT_EVIDENCE" "$(git rev-parse HEAD)"
 - **Failure** Prints `FAIL invalid pilot evidence` to stderr and exits `1` without echoing parser input or filesystem paths.
 - **Capture rules** Use a fresh file outside Git for each live run. Never commit raw evidence files, append to partial captures, or mix synthetic test fixtures with live evidence.
 
-## 2. Exact 68-Record Matrix
+## 6. Exact 68-Record Matrix
 
 `tools/pilot/check-evidence.mjs` requires a JSON array containing every unique `(game, host, case)` combination exactly once — **68 records total**.
 
@@ -35,7 +143,7 @@ node tools/pilot/check-evidence.mjs "$PILOT_EVIDENCE" "$(git rev-parse HEAD)"
 | Direct WebRTC play & consent | `direct-race` | `A`, `B` | 5 | 10 |
 | **Total** | **2** (`turn-race` = 30, `direct-race` = 38) | **2** (`A`, `B`) | **20 keys** | **68** |
 
-## 3. Exact Record Schema
+## 7. Exact Record Schema
 
 Every record must be a JSON object with **exactly 12 top-level keys**. No extra or missing keys are permitted.
 
@@ -49,14 +157,14 @@ Every record must be a JSON object with **exactly 12 top-level keys**. No extra 
 | `browserA` | Array `[family, major, ...]` of length `2`–`5`, family in `chrome`, `chromium`, `edge`, `firefox`, `safari`, `major > 0`, all version parts non-negative safe integers, identical across all 68 records |
 | `browserB` | Same tuple rules and run-wide consistency as `browserA` |
 | `host` | Exact string `A` or `B` |
-| `case` | Exact case key from Section 4 |
+| `case` | Exact case key from Section 8 |
 | `central` | Exact 4-key object with `hostedAccounts`, `planetBeige`, `kanworks`, and `directories` all equal to `0` |
-| `events` | Exact ordered array of `[label, count]` pairs matching Section 4 (counts must be safe integers, never strings or booleans) |
+| `events` | Exact ordered array of `[label, count]` pairs matching Section 8 (counts must be safe integers, never strings or booleans) |
 | `result` | Exact string `pass` |
 
 Each valid record contains `16` JSON keys (`12` top-level keys plus `4` keys in `central`) and zero colons inside allowed string values. The checker verifies that the raw JSON text contains exactly `records.length * 16` (`1088`) colons so duplicate JSON keys cannot hide a failed result or central dependency.
 
-## 4. Required Case Keys & Ordered Event Checkpoints
+## 8. Required Case Keys & Ordered Event Checkpoints
 
 Every case requires the exact ordered `[label, count]` pairs below. In `direct-play`, `>0` denotes any safe integer greater than zero (`positive`).
 
@@ -95,8 +203,38 @@ Every case requires the exact ordered `[label, count]` pairs below. In `direct-p
 | `direct-play` | 19 | `freshAttempt=1`, `admitted=2`, `disclosures=2`, `accepted=1`, `peerConnections=0`, `candidateGatherings=0`, `negotiations=0`, `signalingSends=0`, `secondAccepted=1`, `authorized=1`, `peerConnectionsAfter>0`, `candidateGatheringsAfter>0`, `negotiationsAfter>0`, `signalingSendsAfter>0`, `directConnected=1`, `gameAction=1`, `finished=1`, `peerOnlyExports=0`, `backendVerified=1` |
 | `roster-change` | 8 | `priorConsents=2`, `rosterChanged=1`, `reusedConsents=0`, `peerConnections=0`, `candidateGatherings=0`, `negotiations=0`, `signalingSends=0`, `freshPrompts=2` |
 
-## 5. Privacy & Reporting Rules
+## 9. Raw Observations, Teardown, Limitations & What Remains Unverified
 
-- **Forbidden data** Never place credentials, tokens, cookies, player names, emails, raw private saves, IP addresses, or WebRTC SDP/ICE payloads in evidence files, logs, or `docs/pilot-results.md`.
-- **Live pilot prerequisite** Two-host execution requires the remaining federation domain handlers and test-only `turn-race` and `direct-race` pilot fixtures to be implemented first.
-- **Sanitized report** Write `docs/pilot-results.md` only after a fresh live run passes `tools/pilot/check-evidence.mjs` for the exact candidate SHA, recording the tested SHA, game and protocol versions, browser versions, automated suite exit codes, and observed outcomes.
+### Why Raw Case Observations Remain Required
+
+[tools/pilot/check-evidence.mjs](../tools/pilot/check-evidence.mjs) is a **read-only structural validator**: it checks record completeness, key counts, metadata consistency, and ordered `[label, count]` expectations in `$PILOT_EVIDENCE`, but it does **not** drive browsers, inspect live TLS terminators, or verify that counts came from real hosts. Operators running the pilot **must directly observe every case** across both host roles (`A` hosting and `B` hosting) and both games (`turn-race` and `direct-race`), confirming each state transition from live UI, browser DevTools / WebRTC internals (without saving IPs or SDP), and server logs/tables before recording authentic counts:
+
+- **Cold start & discovery**: one-sided approval exposes zero games; mutual approval enables discovery across different launch URLs; private/unmapped games stay hidden; protocol mismatch hides remote Join while local Play works.
+- **Identity & offline unlink**: both password/OAuth sign-ins link accounts; unlinking while the peer is offline immediately halts local access; reconnect delivers `link.revoke`; relinking requires two fresh sign-ins and preserves pre-link local score history.
+- **Saves**: reads fail before both-ends opt-in; home save continues on `B`; offline edit on `B` while `A` changes triggers conflict prompt; cancelling retains both drafts; choosing a copy applies it cleanly.
+- **Rankings**: linked player keeps host `A`'s `900` `Verified` row and host `B`'s `1000` `Server-reported` row separately on the same shared board (exercised with the player owning a completed match on each host); identical retry adds no row; client/browser scores stay local; wrong-ruleset attestations earn no badge.
+- **Friends, presence & invitations**: non-friend on the same host sees zero presence; mutual friends see opted-in activity; stopping refresh expires status and hides Join within `60` s; Appear Offline hides activity immediately; offline invites deliver while valid; closing a room and passing a challenge deadline remove pending invites; blocking and unfriending (tested separately with pending invites both ways) cancel all pending invites, survive re-friending without revival, and keep completed results.
+- **Seats & handoff**: two eligible contenders racing for seat `1` admit exactly one; retrying the winning attempt allocates zero extra seats; abandoning/declining releases the seat; waiting `30` s expires the reservation, rejects late handoff, and admits the next contender.
+- **Server-backed & direct WebRTC play**: `turn-race` finishes end-to-end with WebRTC disabled and zero WebRTC activity; `direct-race` shows zero `RTCPeerConnection`, candidate gathering, negotiation, or signaling sends before unanimity and across `refusal`, `unanswered`, `withdrawal`, and `roster-change`; only after both accept on a fresh attempt does WebRTC connect, exchange a turn over DataChannel, verify on the backend, and finish with zero peer-only leaderboard exports.
+- **Revocation**: revoking from `A` and separately from `B` blocks remote requests immediately while local Play and local history remain intact.
+
+### Teardown Checklist
+
+After capturing and validating `$PILOT_EVIDENCE`:
+
+1. Complete the `revoke-a` and `revoke-b` peer revocations in **Settings -> Federated peers**, remove peer client certificates from both TLS terminators, and securely delete temporary pilot client private keys.
+2. Remove `<PLUGINS_DIR>/LanPartyPilot` from both Kanboard installations (and destroy the disposable pilot hosts/databases, or drop the seven `lanparty_pilot_*` tables plus test accounts, scores, and saves if returning test hosts to clean state).
+3. Unset `LANPARTY_ORIGIN`, `LANPARTY_CLIENT_CERT`, `LANPARTY_CLIENT_KEY`, `LANPARTY_TLS_VERIFY`, `LANPARTY_TLS_PEER`, and `LANPARTY_PILOT_POLICY` if keeping any host in local-only mode.
+4. Keep raw `$PILOT_EVIDENCE` strictly outside Git and delete temporary raw captures once sanitized reporting is complete.
+
+### Current Limitations & What Remains Unverified
+
+- **Owner-only score and save reporting**: `PilotMatch::publish` currently records local `ScoreService` results and pilot `SaveModel` saves only for the room owner (`seat 0`), not for the visiting guest (`seat 1`).
+- **Default `iceServers: []` in `direct-race`**: `play.js` does not configure STUN/TURN servers, so `direct-race.js` relies on direct-capable host candidates completing non-trickle ICE gathering within `10` s.
+- **Relay-only not implemented**: `LANPARTY_PILOT_POLICY=relay-only` fails closed by design without TURN transport or direct fallback; Planet Beige's per-game relay evaluation remains a separate future staging trial.
+- **Unverified live execution**: **no live two-host HTTPS pilot across two separate browser networks has been executed yet**, `docs/pilot-results.md` does not yet exist, real-database (`mariadb` / `postgres`) suites for the final candidate SHA remain to be run and recorded by the orchestrator, and real multi-browser interoperability on live networks remains unverified until Task 12 completes.
+
+### Privacy & Reporting Rules
+
+- **Forbidden data** Never place credentials, tokens (`proof`, `attempt`, CSRF), cookies, player names, emails, raw private saves, IP addresses, or WebRTC SDP/ICE payloads in evidence files, logs, or `docs/pilot-results.md`.
+- **Sanitized report** Write `docs/pilot-results.md` only after a fresh live run with raw case observations passes `tools/pilot/check-evidence.mjs` for the exact candidate SHA, recording the tested SHA, game and protocol versions, browser versions, automated and real-database suite exit codes, observed outcomes, and any remaining limitations.
