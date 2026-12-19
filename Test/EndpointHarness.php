@@ -10,6 +10,18 @@ trait EndpointHarness
 {
     private array $captured = [];
 
+    protected function tearDown(): void
+    {
+        // Release services that hold a raw PDO before Base recreates the PostgreSQL database.
+        foreach ($this->container->keys() as $service) {
+            if (str_starts_with((string) $service, 'lanparty') || str_starts_with((string) $service, 'pilot')) {
+                unset($this->container[$service]);
+            }
+        }
+        parent::tearDown();
+        gc_collect_cycles();
+    }
+
     private function setUpEndpoints(): void
     {
         require_once __DIR__.'/../Schema/'.ucfirst(DB_DRIVER).'.php'; // the schema for the suite's database
@@ -17,6 +29,12 @@ trait EndpointHarness
         \Kanboard\Plugin\LanParty\Schema\version_1($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_2($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_3($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_4($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_5($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_6($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_7($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_8($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_9($pdo);
         $this->container['logger'] = $this->createMock(\Psr\Log\LoggerInterface::class);
         (new UserModel($this->container))->create(['username' => 'amy', 'name' => 'Amy', 'role' => Role::APP_USER]); // 2
         $this->container['userSession']->initialize($this->container['userModel']->getById(2));

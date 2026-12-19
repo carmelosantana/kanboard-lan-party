@@ -18,6 +18,9 @@ class SaveModelTest extends Base
         \Kanboard\Plugin\LanParty\Schema\version_1($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_2($pdo);
         \Kanboard\Plugin\LanParty\Schema\version_3($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_4($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_5($pdo);
+        \Kanboard\Plugin\LanParty\Schema\version_6($pdo);
         (new UserModel($this->container))->create(['username' => 'amy', 'role' => Role::APP_USER]); // 2
     }
 

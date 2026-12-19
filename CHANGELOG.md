@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0 — 2026-12-19
+
+- New game: **Rackrise**. Run one cage in a server farm: pick a site and a budget, fill the rack, keep it
+  cool, keep the power and the money in line, answer what goes wrong, and grow from a closet to a campus. It
+  keeps running while you are away. The score is your best day of server revenue, with a board per budget.
+- Every part in Rackrise is modelled to rack-standard sizes and rendered from Blender scripts in
+  `tools/rackrise/`; the page lights each LED from the game's state.
+- Rackrise has a **Lights off** view (the room goes dark and the racks glow) and sound effects, which are off
+  until you turn them on.
+- Agents and scripts can read LAN Party over JSON-RPC: `getLanPartyGames`, `getLanPartySave` (the caller's own
+  save) and `getLanPartyScores`. All three need a signed-in user; the application token is refused.
+
+- Add opt-in federation between approved Kanboard hosts, with peer management, linked identities,
+  and cross-host rooms and event exchange. Remote peers require mutual TLS. Local games, saves and
+  leaderboards remain available with federation disabled.
+
 ## 0.6.1 — 2026-12-19
 
 - Replaying an upgrade now keeps the names, roles and lists recorded with existing scores.

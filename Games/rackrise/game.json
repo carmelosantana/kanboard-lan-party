@@ -1,0 +1,26 @@
+{
+  "slug": "rackrise",
+  "title": "Rackrise",
+  "tagline": "Fill the rack, keep it cool, grow the cage.",
+  "version": "0.1.0",
+  "kind": "original",
+  "licence": "MIT",
+  "content_licence": "CC-BY-4.0",
+  "entry": "index.html",
+  "art": { "cover": "cover.jpg", "hero": "hero.jpg" },
+  "players": { "min": 1, "max": 1 },
+  "modes": ["solo", "async"],
+  "scoring": {
+    "order": "high",
+    "unit": "$/day",
+    "max": 50000000,
+    "min_seconds": 60,
+    "ruleset": "1",
+    "modes": [
+      { "id": "seed", "label": "Seed round" },
+      { "id": "shoestring", "label": "Shoestring" },
+      { "id": "backed", "label": "Well backed" }
+    ]
+  },
+  "files": []
+}

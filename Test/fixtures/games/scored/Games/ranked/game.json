@@ -1,0 +1,23 @@
+{
+  "slug": "ranked",
+  "title": "Ranked Arcade",
+  "tagline": "Choose a board.",
+  "version": "0.2.0",
+  "kind": "original",
+  "licence": "MIT",
+  "content_licence": "CC-BY-4.0",
+  "entry": "index.html",
+  "art": { "cover": "cover.svg" },
+  "players": { "min": 1, "max": 2, "notes": "Local play" },
+  "modes": ["solo", "async"],
+  "scoring": {
+    "order": "high",
+    "unit": "points",
+    "max": 1000,
+    "ruleset": "v2",
+    "modes": [
+      { "id": "sprint", "label": "Sprint", "notes": "Short board" },
+      { "id": "classic", "label": "Classic" }
+    ]
+  }
+}

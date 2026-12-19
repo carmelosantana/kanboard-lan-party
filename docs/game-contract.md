@@ -198,6 +198,9 @@ The iframe game opens in `<iframe sandbox="allow-scripts">`. Its origin is opaqu
 - `localStorage`, `sessionStorage` and IndexedDB are unavailable; use `save()` / `load()`.
 - `fetch()` or XHR of its own files fails; read data files with `asset()`. Plain `<script src>`,
   `<link rel="stylesheet">` and `<img src>` with relative URLs load as usual.
+- Sound works through `new Audio('file.mp3')` with a relative URL. A browser plays it only after the player has
+  clicked or pressed a key inside the frame, so start sound from a control and keep it off until the player
+  turns it on. `Games/rackrise` shows one way, with the choice kept in its save.
 - It cannot open pop-ups, navigate the top page or write to the clipboard; `share()` and `exit()` do those.
 
 **The frame is not network-isolated.** The sandbox keeps the game away from cookies and the launcher page, but it

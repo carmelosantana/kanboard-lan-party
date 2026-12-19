@@ -1,0 +1,37 @@
+{
+    "slug": "turn-race",
+    "title": "Turn Race (Server-backed pilot)",
+    "version": "1.0.0",
+    "kind": "original",
+    "licence": "MIT",
+    "content_licence": "MIT",
+    "launch": {
+        "plugin": "LanPartyPilot",
+        "controller": "PilotMatchController",
+        "action": "turn"
+    },
+    "art": {
+        "cover": "cover.svg"
+    },
+    "players": {
+        "min": 2,
+        "max": 2
+    },
+    "modes": [
+        "realtime"
+    ],
+    "scoring": {
+        "order": "high",
+        "unit": "points",
+        "max": 1000,
+        "shared": true,
+        "deterministic": true,
+        "ruleset": "1",
+        "modes": [
+            {
+                "id": "race",
+                "label": "Race"
+            }
+        ]
+    }
+}

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rackrise</title>
+<link rel="stylesheet" href="rackrise.css?v=0.1.0">
+</head>
+<body>
+<main id="app" class="app">
+
+  <section id="loading" class="screen center">
+    <p class="muted">Powering up…</p>
+  </section>
+
+  <section id="start" class="screen" hidden>
+    <header class="start-head">
+      <h1>Rackrise</h1>
+      <p class="muted">Fill the rack, keep it cool, grow the cage.</p>
+    </header>
+    <section id="resume" class="card resume" hidden aria-labelledby="resume-title">
+      <h2 id="resume-title">Your cage is still running</h2>
+      <p id="resume-text" class="muted"></p>
+      <button type="button" id="continue" class="primary">Continue</button>
+    </section>
+    <p id="challenge-note" class="callout" hidden></p>
+    <h2>Pick a site</h2>
+    <div id="sites" class="choices" role="radiogroup" aria-label="Site"></div>
+    <h2>Pick a budget</h2>
+    <div id="budgets" class="choices three" role="radiogroup" aria-label="Budget"></div>
+    <div class="start-foot">
+      <label class="field">Seed <input type="text" id="seed" maxlength="16" autocomplete="off" spellcheck="false"></label>
+      <button type="button" id="begin" class="primary">Sign the lease</button>
+      <button type="button" id="start-exit" class="quiet">Back to LAN Party</button>
+    </div>
+  </section>
+
+  <section id="play" class="screen play" hidden>
+    <header class="hud" aria-label="Cage status">
+      <div class="stat"><span class="k">Cash</span><span class="v" id="hud-cash"></span></div>
+      <div class="stat"><span class="k">Net / day</span><span class="v" id="hud-net"></span></div>
+      <div class="stat"><span class="k">Power</span><span class="v" id="hud-power"></span></div>
+      <div class="stat"><span class="k">Hottest</span><span class="v" id="hud-temp"></span></div>
+      <div class="stat"><span class="k">Reputation</span><span class="v" id="hud-rep"></span></div>
+      <div class="stat"><span class="k">Standing</span><span class="v" id="hud-standing"></span></div>
+      <div class="stat"><span class="k" id="hud-site"></span><span class="v" id="hud-clock"></span></div>
+      <div class="speed" role="group" aria-label="Speed">
+        <button type="button" data-speed="0" aria-pressed="false">Pause</button>
+        <button type="button" data-speed="1" aria-pressed="true">1×</button>
+        <button type="button" data-speed="3" aria-pressed="false">3×</button>
+      </div>
+      <button type="button" id="exit" class="quiet">Save and exit</button>
+    </header>
+
+    <div class="stage">
+      <div class="cage-col">
+        <div class="cage-bar">
+          <div id="bay-tabs" class="bay-tabs" role="group" aria-label="Bays"></div>
+          <div class="cage-tools">
+            <button type="button" id="sound" class="quiet" aria-pressed="false">Sound off</button>
+            <button type="button" id="lights" class="quiet" aria-pressed="false">Lights off</button>
+            <button type="button" id="zoom" class="quiet" aria-pressed="false">Zoom</button>
+          </div>
+        </div>
+        <p id="placing" class="callout placing" hidden></p>
+        <div id="cage-wrap" class="cage-wrap">
+          <div id="cage" class="cage" tabindex="0" role="img" aria-label="The cage, seen from the cold aisle">
+            <canvas id="cage-base"></canvas>
+            <canvas id="cage-live"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <aside class="panel" aria-label="Controls">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" id="tab-build" data-tab="build" aria-selected="true">Build</button>
+          <button type="button" role="tab" id="tab-rack" data-tab="rack" aria-selected="false">Rack</button>
+          <button type="button" role="tab" id="tab-alerts" data-tab="alerts" aria-selected="false">Alerts <span id="alert-count" class="badge" hidden></span></button>
+          <button type="button" role="tab" id="tab-cage" data-tab="cage" aria-selected="false">Cage</button>
+          <button type="button" role="tab" id="tab-ledger" data-tab="ledger" aria-selected="false">Ledger</button>
+        </div>
+        <div id="pane-build" class="pane" role="tabpanel" aria-labelledby="tab-build"></div>
+        <div id="pane-rack" class="pane" role="tabpanel" aria-labelledby="tab-rack" hidden></div>
+        <div id="pane-alerts" class="pane" role="tabpanel" aria-labelledby="tab-alerts" hidden></div>
+        <div id="pane-cage" class="pane" role="tabpanel" aria-labelledby="tab-cage" hidden></div>
+        <div id="pane-ledger" class="pane" role="tabpanel" aria-labelledby="tab-ledger" hidden></div>
+      </aside>
+    </div>
+  </section>
+
+  <section id="dialog" class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" hidden>
+    <div class="dialog-box">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-text"></p>
+      <ul id="dialog-list" class="plain"></ul>
+      <div class="dialog-actions">
+        <button type="button" id="dialog-ok" class="primary"></button>
+        <button type="button" id="dialog-cancel" class="quiet"></button>
+      </div>
+    </div>
+  </section>
+
+  <p id="toast" class="toast" role="status" aria-live="polite" hidden></p>
+</main>
+<script src="../../../LanParty/Assets/js/lanparty-sdk.js?v=0.4.0"></script>
+<script src="rackrise-catalog.js?v=0.1.0"></script>
+<script src="rackrise-sprites.js?v=0.1.0"></script>
+<script src="rackrise-core.js?v=0.1.0"></script>
+<script src="rackrise-view.js?v=0.1.0"></script>
+<script src="rackrise-sound.js?v=0.1.0"></script>
+<script src="rackrise.js?v=0.1.0"></script>
+</body>
+</html>

@@ -9,10 +9,20 @@
             <?php if (! empty($game['tagline'])): ?>
                 <p><?= $this->text->e($game['tagline']) ?></p>
             <?php endif ?>
+            <?php if (getenv('LANPARTY_ORIGIN')): ?>
+                <?php $copy = require __DIR__.'/../../Locale/en_US/federation.php' ?>
+                <?= $this->url->link($copy['social.friends.heading'],'LanPartySocialController','index',['plugin'=>'LanParty'],false,'btn') ?>
+                <?= $this->url->link($copy['rooms.heading'],'LanPartyRoomController','index',['plugin'=>'LanParty','slug'=>$game['slug']],false,'btn') ?>
+                <?= $this->url->link($copy['saves.heading'],
+                    'LanPartySyncController','index',['plugin'=>'LanParty','slug'=>$game['slug']],false,'btn') ?>
+            <?php endif ?>
             <?php if (isset($launch)): ?>
                 <a class="btn btn-blue lp-play" href="<?= $launch ?>"><?= t('Play') ?></a>
                 <p><small><?= t('Opens its own page') ?></small></p>
             <?php else: ?>
+                <?php if (isset($social)): ?>
+                    <span hidden data-lp-social="<?= $social ?>" data-slug="<?= $this->text->e($game['slug']) ?>" data-csrf="<?= $this->text->e($csrf) ?>"></span>
+                <?php endif ?>
                 <button type="button" class="btn btn-blue lp-play"
                     data-lp-slug="<?= $this->text->e($game['slug']) ?>"
                     data-lp-src="<?= $this->text->e($this->url->dir().$game['base_url'].$game['entry']) ?>"

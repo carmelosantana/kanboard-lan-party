@@ -185,8 +185,10 @@ class ManifestValidator
         if (array_key_exists('modes', $scoring)) {
             $this->validateScoringModes($errors, $scoring['modes']);
         }
-        if (array_key_exists('shared', $scoring) && ! is_bool($scoring['shared'])) {
-            $errors[] = 'scoring.shared: must be true or false';
+        foreach (['shared', 'deterministic'] as $flag) {
+            if (array_key_exists($flag, $scoring) && ! is_bool($scoring[$flag])) {
+                $errors[] = 'scoring.'.$flag.': must be true or false';
+            }
         }
         // Optional: the shortest plausible run, in seconds, before a score is accepted (at most RunModel::TTL).
         if (! array_key_exists('min_seconds', $scoring)) {
