@@ -244,9 +244,13 @@ final class PeerTransport
             }
             $response = '';
             $client = curl_init($row['peer'].'/lanparty/federation/v1/exchange');
+            if ($client === false) {
+                return ['error'=>'unavailable'];
+            }
             $options = [
                 CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>$body, CURLOPT_HTTPHEADER=>['Content-Type: application/json'],
                 CURLOPT_FOLLOWLOCATION=>false, CURLOPT_CONNECTTIMEOUT=>2, CURLOPT_TIMEOUT=>5,
+                CURLOPT_PROXY=>'', CURLOPT_NOPROXY=>'*', CURLOPT_NETRC=>CURL_NETRC_IGNORED,
                 CURLOPT_RESOLVE=>[$pin],
                 CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_SSLCERT=>$cert, CURLOPT_SSLKEY=>$key,
                 CURLOPT_WRITEFUNCTION=>static function ($client, $chunk) use (&$response) {
@@ -259,11 +263,12 @@ final class PeerTransport
             ];
             if (defined('CURLOPT_PROTOCOLS_STR')) {
                 $options[CURLOPT_PROTOCOLS_STR] = 'https';
+                $options[CURLOPT_REDIR_PROTOCOLS_STR] = 'https';
             } else {
                 $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTPS;
+                $options[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTPS;
             }
-            curl_setopt_array($client, $options);
-            if (!curl_exec($client)) {
+            if (!curl_setopt_array($client, $options) || !curl_exec($client)) {
                 return ['error'=>'unavailable'];
             }
             $status = curl_getinfo($client, CURLINFO_RESPONSE_CODE);

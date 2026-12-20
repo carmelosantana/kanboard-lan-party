@@ -290,6 +290,54 @@ final class PeerTransportTest extends Base
         }
     }
 
+    public function testExchangeIgnoresEnvironmentProxyAndKeepsDnsPin(): void
+    {
+        $proxy = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        $probe = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        if ($proxy === false || $probe === false) {
+            if ($proxy !== false) {
+                fclose($proxy);
+            }
+            if ($probe !== false) {
+                fclose($probe);
+            }
+            $this->markTestSkipped('Requires local loopback TCP sockets');
+        }
+        stream_set_blocking($proxy, false);
+        $proxyPort = (int) parse_url('tcp://'.stream_socket_get_name($proxy, false), PHP_URL_PORT);
+        $closedTargetPort = (int) parse_url('tcp://'.stream_socket_get_name($probe, false), PHP_URL_PORT);
+        fclose($probe);
+
+        $vars = ['LANPARTY_CLIENT_CERT', 'LANPARTY_CLIENT_KEY', 'LANPARTY_ALLOWED_PEER_CIDRS',
+            'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'];
+        $prev = [];
+        foreach ($vars as $var) {
+            $prev[$var] = getenv($var);
+        }
+        putenv('LANPARTY_CLIENT_CERT=/dev/null');
+        putenv('LANPARTY_CLIENT_KEY=/dev/null');
+        putenv('LANPARTY_ALLOWED_PEER_CIDRS=127.0.0.1/32');
+        foreach (['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as $proxyVar) {
+            putenv($proxyVar.'=http://127.0.0.1:'.$proxyPort);
+        }
+        try {
+            $row = ['peer' => 'https://peer.example:'.$closedTargetPort, 'generation' => 'g1',
+                'operation' => 'games.list', 'operation_id' => 'op-proxy', 'payload' => '{}'];
+            $transport = new PeerTransport(self::B, null, fn () => ['127.0.0.1']);
+            $this->assertSame(['error' => 'unavailable'], $transport->exchange($row));
+            $conn = @stream_socket_accept($proxy, 0);
+            if ($conn !== false) {
+                fclose($conn);
+            }
+            $this->assertFalse($conn, 'Outbound exchange must not connect through environment proxy');
+        } finally {
+            foreach ($prev as $var => $val) {
+                putenv($val === false ? $var : $var.'='.$val);
+            }
+            fclose($proxy);
+        }
+    }
+
     public function testOutboxNeverDeliversOrdinaryTrafficToPendingPeer(): void
     {
         $outbox = new PeerOutbox($this->store);
