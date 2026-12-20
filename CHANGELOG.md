@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 — 2026-12-19
+## 0.7.0 — 2026-12-20
 
 - New game: **Rackrise**. Run one cage in a server farm: pick a site and a budget, fill the rack, keep it
   cool, keep the power and the money in line, answer what goes wrong, and grow from a closet to a campus. It

@@ -120,6 +120,176 @@ final class PeerTransportTest extends Base
         $this->assertSame('bad_request', $this->peerDispatcher->receive(self::A, str_repeat('x', 524288), $this->now)['error']);
     }
 
+    public function testPrivateOriginLiteralsAndLocalHostnamesRejectedByDefault(): void
+    {
+        foreach ([
+            'https://localhost',
+            'https://localhost:8443',
+            'https://peer.localhost',
+            'https://127.0.0.1',
+            'https://10.0.0.1',
+            'https://169.254.169.254',
+            'https://100.64.0.1',
+            'https://93.184.216.34',
+            'https://[::1]',
+            'https://0177.0.0.1',
+            'https://2130706433',
+            'https://0x7f000001',
+            'https://redis',
+            'https://peer.local',
+            'https://peer.internal',
+            'https://peer.localdomain',
+            'https://peer.home.arpa',
+        ] as $origin) {
+            $this->assertFalse(PeerTransport::validOrigin($origin, ''), $origin);
+        }
+        // Explicit valid CIDR opt-in allows private-LAN DNS suffixes, but still rejects literals, single-label, and localhost
+        $this->assertTrue(PeerTransport::validOrigin('https://peer.internal', '100.64.0.0/10'));
+        $this->assertTrue(PeerTransport::validOrigin('https://peer.local:8443', '192.168.1.0/24'));
+        foreach (['https://localhost', 'https://peer.localhost', 'https://10.0.0.1', 'https://100.64.0.1', 'https://redis'] as $stillBlocked) {
+            $this->assertFalse(PeerTransport::validOrigin($stillBlocked, '100.64.0.0/10'), $stillBlocked);
+        }
+        // Invalid or wildcard CIDRs do not activate opt-in
+        $this->assertFalse(PeerTransport::validOrigin('https://peer.internal', '0.0.0.0/0,::/0,not-a-cidr'));
+    }
+
+    public function testPermittedIpPolicyAndExplicitCidrOptIn(): void
+    {
+        foreach ([
+            '127.0.0.1', '127.255.255.254', '10.0.0.1', '172.16.0.1', '192.168.1.1',
+            '169.254.169.254', '100.64.0.1', '100.127.255.254', '0.0.0.0', '192.0.2.1',
+            '198.18.0.1', '198.51.100.1', '203.0.113.1', '224.0.0.1', '240.0.0.1', '255.255.255.255',
+            '::1', '::', 'fc00::1', 'fd7a:115c:a1e0::1', 'fe80::1', 'ff02::1',
+            '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:169.254.169.254', '::ffff:100.64.0.1',
+            '::127.0.0.1', '::ffff:0:127.0.0.1', 'fec0::1',
+            '64:ff9b::127.0.0.1', '64:ff9b:1::1', '100::1', '2001:db8::1', '2001::1', '2002:7f00:1::1',
+            'not-an-ip',
+        ] as $blocked) {
+            $this->assertFalse(PeerTransport::isPermittedIp($blocked, ''), $blocked);
+        }
+        foreach (['93.184.216.34', '1.1.1.1', '2606:2800:220:1:248:1893:25c8:1946', '::ffff:93.184.216.34'] as $public) {
+            $this->assertTrue(PeerTransport::isPermittedIp($public, ''), $public);
+        }
+        // Tailscale CIDR opt-in permits 100.64.0.0/10 and fd7a:115c:a1e0::/48 while still blocking loopback/metadata/RFC1918
+        $tailscale = '100.64.0.0/10, fd7a:115c:a1e0::/48';
+        $this->assertTrue(PeerTransport::isPermittedIp('100.100.5.10', $tailscale));
+        $this->assertTrue(PeerTransport::isPermittedIp('::ffff:100.100.5.10', $tailscale));
+        $this->assertTrue(PeerTransport::isPermittedIp('fd7a:115c:a1e0::42', $tailscale));
+        foreach (['127.0.0.1', '169.254.169.254', '10.0.0.1', '192.168.1.1', '::1', 'fe80::1', 'fd00::1'] as $stillBlocked) {
+            $this->assertFalse(PeerTransport::isPermittedIp($stillBlocked, $tailscale), $stillBlocked);
+        }
+        // Wildcards and overbroad prefixes in opt-in are ignored
+        $this->assertFalse(PeerTransport::isPermittedIp('127.0.0.1', '0.0.0.0/0,0.0.0.0/7,::/0,::/6'));
+        // Single-IP allowlist pins only that host
+        $this->assertTrue(PeerTransport::isPermittedIp('10.20.30.40', '10.20.30.40'));
+        $this->assertFalse(PeerTransport::isPermittedIp('10.20.30.41', '10.20.30.40'));
+    }
+
+    public function testResolvePinBlocksRebindingAndPinsValidatedAddresses(): void
+    {
+        $this->assertSame(
+            'peer.example:443:93.184.216.34',
+            PeerTransport::resolvePin('https://peer.example', fn () => ['93.184.216.34'], '')
+        );
+        $this->assertSame(
+            'peer.example:8443:[2606:2800:220:1:248:1893:25c8:1946],93.184.216.34',
+            PeerTransport::resolvePin(
+                'https://peer.example:8443',
+                fn () => ['2606:2800:220:1:248:1893:25c8:1946', '::ffff:93.184.216.34', '93.184.216.34'],
+                ''
+            )
+        );
+        foreach ([
+            [],
+            ['127.0.0.1'],
+            ['10.0.0.1'],
+            ['100.64.0.1'],
+            ['93.184.216.34', '127.0.0.1'],
+            ['::ffff:169.254.169.254'],
+            ['not-an-ip'],
+        ] as $ips) {
+            $this->assertNull(PeerTransport::resolvePin('https://peer.example', fn () => $ips, ''));
+        }
+        $this->assertSame(
+            'peer.internal:8443:100.100.5.10',
+            PeerTransport::resolvePin('https://peer.internal:8443', fn () => ['100.100.5.10'], '100.64.0.0/10')
+        );
+        $this->assertNull(
+            PeerTransport::resolvePin('https://peer.internal:8443', fn () => ['100.100.5.10', '127.0.0.1'], '100.64.0.0/10')
+        );
+    }
+
+    public function testExchangeBlocksDisallowedDnsBeforeConnecting(): void
+    {
+        $row = ['peer' => self::A, 'generation' => 'g1', 'operation' => 'games.list', 'operation_id' => 'op1', 'payload' => '{}'];
+        $called = 0;
+        $blocked = new PeerTransport(self::B, function () use (&$called) {
+            ++$called;
+            return ['ok' => true];
+        }, fn () => ['127.0.0.1']);
+        $this->assertSame(['error' => 'unavailable'], $blocked->exchange($row));
+        $this->assertSame(0, $called);
+
+        $mixed = new PeerTransport(self::B, function () use (&$called) {
+            ++$called;
+            return ['ok' => true];
+        }, fn () => ['93.184.216.34', '10.0.0.1']);
+        $this->assertSame(['error' => 'unavailable'], $mixed->exchange($row));
+        $this->assertSame(0, $called);
+
+        $allowed = new PeerTransport(self::B, function () use (&$called) {
+            ++$called;
+            return ['ok' => true];
+        }, fn () => ['93.184.216.34']);
+        $this->assertSame(['ok' => true], $allowed->exchange($row));
+        $this->assertSame(1, $called);
+
+        // Environment variable LANPARTY_ALLOWED_PEER_CIDRS opts in Tailscale/LAN peers end-to-end
+        $prevCidrsEnv = getenv('LANPARTY_ALLOWED_PEER_CIDRS');
+        putenv('LANPARTY_ALLOWED_PEER_CIDRS=100.64.0.0/10');
+        try {
+            $tailscalePeer = new PeerTransport(self::B, function () use (&$called) {
+                ++$called;
+                return ['ok' => true];
+            }, fn () => ['100.100.5.10']);
+            $this->assertSame(['ok' => true], $tailscalePeer->exchange(['peer' => 'https://peer.internal'] + $row));
+            $this->assertSame(2, $called);
+
+            $stillBlockedLoopback = new PeerTransport(self::B, function () use (&$called) {
+                ++$called;
+                return ['ok' => true];
+            }, fn () => ['127.0.0.1']);
+            $this->assertSame(['error' => 'unavailable'], $stillBlockedLoopback->exchange(['peer' => 'https://peer.internal'] + $row));
+            $this->assertSame(2, $called);
+        } finally {
+            putenv($prevCidrsEnv === false ? 'LANPARTY_ALLOWED_PEER_CIDRS' : 'LANPARTY_ALLOWED_PEER_CIDRS='.$prevCidrsEnv);
+        }
+
+        // Real cURL path never touches a live loopback socket when DNS resolves to 127.0.0.1
+        $server = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        if ($server !== false) {
+            stream_set_blocking($server, false);
+            $port = (int) parse_url('tcp://'.stream_socket_get_name($server, false), PHP_URL_PORT);
+            $prevCert = getenv('LANPARTY_CLIENT_CERT');
+            $prevKey = getenv('LANPARTY_CLIENT_KEY');
+            $prevCidrs = getenv('LANPARTY_ALLOWED_PEER_CIDRS');
+            putenv('LANPARTY_CLIENT_CERT=/dev/null');
+            putenv('LANPARTY_CLIENT_KEY=/dev/null');
+            putenv('LANPARTY_ALLOWED_PEER_CIDRS=');
+            try {
+                $real = new PeerTransport(self::B, null, fn () => ['127.0.0.1']);
+                $result = $real->exchange(['peer' => 'https://rebind.example:'.$port] + $row);
+                $this->assertSame(['error' => 'unavailable'], $result);
+                $this->assertFalse(@stream_socket_accept($server, 0));
+            } finally {
+                putenv($prevCert === false ? 'LANPARTY_CLIENT_CERT' : 'LANPARTY_CLIENT_CERT='.$prevCert);
+                putenv($prevKey === false ? 'LANPARTY_CLIENT_KEY' : 'LANPARTY_CLIENT_KEY='.$prevKey);
+                putenv($prevCidrs === false ? 'LANPARTY_ALLOWED_PEER_CIDRS' : 'LANPARTY_ALLOWED_PEER_CIDRS='.$prevCidrs);
+                fclose($server);
+            }
+        }
+    }
+
     public function testOutboxNeverDeliversOrdinaryTrafficToPendingPeer(): void
     {
         $outbox = new PeerOutbox($this->store);
