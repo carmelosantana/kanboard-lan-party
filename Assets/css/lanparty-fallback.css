@@ -47,6 +47,22 @@
     object-fit: cover;
 }
 
+[data-slot="segmented"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0 0 0.5rem;
+}
+
+[data-slot="segmented"] a {
+    padding: 0.25rem 0.75rem;
+    border: 1px solid transparent;
+}
+
+[data-slot="segmented"] [aria-current] {
+    border-color: currentColor;
+}
+
 [data-kind="hero"] {
     margin: 0 0 1.5rem;
 }

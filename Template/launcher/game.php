@@ -96,8 +96,8 @@
                         <?php foreach ($shared['rows'] as $row): ?>
                             <tr>
                                 <td data-col="rank"><?= (int) $row['rank'] ?></td>
-                                <td data-col="name"><?= $this->text->e($row['name']) ?> <?= $this->lanpartyKit->pill($shared['copy'][$row['verified'] ? 'scores.shared.badge.verified' : 'scores.shared.badge.server_reported']) ?><br>
-                                    <small><?= $this->text->e(sprintf($shared['copy']['scores.shared.reported_by'], $row['origin'])) ?></small></td>
+                                <td data-col="name"><?= $this->text->e($row['name']) ?><br>
+                                    <?= $this->lanpartyKit->pill($shared['copy'][$row['verified'] ? 'scores.shared.badge.verified' : 'scores.shared.badge.server_reported']) ?> <small><?= $this->text->e(sprintf($shared['copy']['scores.shared.reported_by'], $row['origin'])) ?></small></td>
                                 <td data-col="score"><?= $this->text->e($this->lanpartyKit->score($game['scoring'], (int) $row['score'])) ?></td>
                             </tr>
                         <?php endforeach ?>
