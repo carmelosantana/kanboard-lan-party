@@ -268,6 +268,10 @@ class ManifestValidatorTest extends Base
             'modes unknown' => ['modes', $set('modes', ['solo', 'coop'])],
             // Kills: dropping the scoring object check.
             'scoring not object' => ['scoring', $set('scoring', 'high')],
+            // Kills: a display that would divide by an arbitrary power or print an unbounded unit.
+            'scoring.display not object' => ['scoring.display', $set('scoring.display', 'WPM')],
+            'scoring.display.decimals out of range' => ['scoring.display.decimals', $set('scoring.display', ['decimals' => 4, 'unit' => 'WPM'])],
+            'scoring.display.unit too long' => ['scoring.display.unit', $set('scoring.display', ['decimals' => 1, 'unit' => str_repeat('x', 13)])],
             // Kills: dropping the scoring.order enum check.
             'scoring.order unknown' => ['scoring.order', $set('scoring.order', 'best')],
             // Kills: dropping the scoring.unit length cap.

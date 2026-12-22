@@ -116,6 +116,10 @@ class LauncherController extends BaseController
             'list' => array_keys($lists),
             'period' => array_keys($periods),
         ];
+        $sharedBoards = $this->sharedBoards($slug);
+        if ($sharedBoards !== null) {
+            $choices += ['view' => ['local', 'shared'], 'board' => array_keys($sharedBoards['choices'])];
+        }
         $selected = [];
         foreach ($choices as $key => $values) {
             $requested = $this->request->getStringParam($key, $values[0]);
@@ -127,8 +131,28 @@ class LauncherController extends BaseController
             'list' => ['label' => e('Score list'), 'choices' => $lists],
             'period' => ['label' => e('Period'), 'choices' => $periods],
         ];
+        $shared = null;
+        if ($sharedBoards !== null) {
+            $copy = require __DIR__.'/../Locale/en_US/federation.php';
+            $view = ['label' => $copy['scores.shared.view'], 'choices' => [
+                'local' => $copy['scores.shared.this_server'], 'shared' => $copy['scores.shared.shared'],
+            ]];
+            if ($selected['view'] === 'shared') {
+                // Shared boards hold the current ruleset and every period, so those two filters step aside.
+                $tabs = ['view' => $view, 'board' => ['label' => $copy['scores.shared.board'], 'choices' => $sharedBoards['choices']]]
+                    + array_diff_key($tabs, ['period' => true]);
+                $query = ['game_id' => $sharedBoards['game_id'], 'ruleset' => $game['scoring']['ruleset'],
+                    'mode' => $selected['mode'], 'list' => $selected['list']];
+                $shared = ['copy' => $copy, 'sharing' => $sharedBoards['sharing'], 'board' => $sharedBoards['choices'][$selected['board']],
+                    'rows' => $selected['board'] === $this->lanpartyDirectory->origin
+                        ? $this->lanpartySharedBoard->top($query, 10)
+                        : $this->lanpartySharedBoard->peerBoard($selected['board'], $query, 10)];
+            } else {
+                $tabs = ['view' => $view] + $tabs;
+            }
+        }
         $since = $selected['period'] === 'week' ? time() - ScoreModel::WEEK : null;
-        $rows = $scores->top($slug, $selected['mode'], $selected['season'], $selected['list'], 10, $since);
+        $rows = $shared === null ? $scores->top($slug, $selected['mode'], $selected['season'], $selected['list'], 10, $since) : [];
 
         // A GET form replaces the action's query string, so carry any routing parameters as inputs.
         $url = $this->helper->url->to('LauncherController', 'game', ['plugin' => 'LanParty', 'slug' => $slug]);
@@ -136,7 +160,28 @@ class LauncherController extends BaseController
         parse_str($query, $routeParams);
         $params = $routeParams + $selected + $context;
 
-        return compact('seasons', 'tabs', 'selected', 'rows', 'path', 'params');
+        return compact('seasons', 'tabs', 'selected', 'rows', 'shared', 'path', 'params');
+    }
+
+    /** The boards this game is shared with: each peer's own, then the one kept here. Null when it is not shared. */
+    private function sharedBoards(string $slug): ?array
+    {
+        if (! isset($this->container['lanpartySharedBoard'])) {
+            return null;
+        }
+        $copy = require __DIR__.'/../Locale/en_US/federation.php';
+        foreach ($this->lanpartySharedBoard->games() as $id => $entry) {
+            if ($entry['game']['slug'] === $slug) {
+                $choices = [];
+                foreach ($entry['peers'] as $peer) {
+                    $choices[$peer] = substr($peer, strlen('https://'));
+                }
+                $choices[$this->lanpartyDirectory->origin] = $copy['scores.shared.this_server'];
+                $options = $this->lanpartySharedBoard->options($this->userSession->getId());
+                return ['game_id' => $id, 'choices' => $choices, 'sharing' => $options[$id]['enabled']];
+            }
+        }
+        return null;
     }
 
     // The stylesheets and host bridge are attached here, not in Plugin::initialize(), so only launcher pages load them.

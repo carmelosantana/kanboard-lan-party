@@ -14,12 +14,12 @@
             <p class="form-help margin-bottom"><?= t('No scores yet') ?></p>
         <?php else: ?>
             <table>
-                <caption><?= $this->text->e($game['scoring']['unit']) ?></caption>
+                <?php if (! isset($game['scoring']['display'])): ?><caption><?= $this->text->e($game['scoring']['unit']) ?></caption><?php endif ?>
                 <?php foreach ($rows as $row): ?>
                     <tr>
                         <td data-col="rank"><?= (int) $row['rank'] ?></td>
                         <td data-col="name"><?= $this->text->e($row['name']) ?><?php if ($row['trust'] === 'client'): ?> <?= $this->lanpartyKit->pill(t('Unverified')) ?><?php endif ?><?php if ($row['is_admin']): ?> <?= $this->lanpartyKit->pill(t('Admin')) ?><?php endif ?></td>
-                        <td data-col="score"><?= (int) $row['score'] ?></td>
+                        <td data-col="score"><?= $this->text->e($this->lanpartyKit->score($game['scoring'], (int) $row['score'])) ?></td>
                     </tr>
                 <?php endforeach ?>
             </table>
@@ -48,12 +48,12 @@
                 <p><?= t('No scores yet') ?></p>
             <?php else: ?>
                 <table>
-                    <caption><?= $escape($board['unit']) ?></caption>
+                    <?php if (! isset($board['scoring']['display'])): ?><caption><?= $escape($board['unit']) ?></caption><?php endif ?>
                     <?php foreach ($board['rows'] as $row): ?>
                         <tr>
                             <td><?= $row['rank'] ?></td>
                             <td><?= $escape($row['name']) ?></td>
-                            <td><?= $row['score'] ?></td>
+                            <td><?= $escape($this->lanpartyKit->score($board['scoring'], (int) $row['score'])) ?></td>
                             <td><?= $escape(sprintf($copy['scores.shared.reported_by'], $row['origin'])) ?></td>
                             <td><?= $escape($copy[$row['verified'] ? 'scores.shared.badge.verified' : 'scores.shared.badge.server_reported']) ?></td>
                             <td>

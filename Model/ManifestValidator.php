@@ -190,6 +190,17 @@ class ManifestValidator
                 $errors[] = 'scoring.'.$flag.': must be true or false';
             }
         }
+        if (array_key_exists('display', $scoring)) {
+            $display = $scoring['display'];
+            if (! is_array($display) || array_is_list($display)) {
+                $errors[] = 'scoring.display: must be an object';
+            } else {
+                if (! is_int($display['decimals'] ?? null) || $display['decimals'] < 0 || $display['decimals'] > 3) {
+                    $errors[] = 'scoring.display.decimals: must be an integer from 0 to 3';
+                }
+                $this->requireString($errors, $display, 'unit', 12, 'scoring.display.');
+            }
+        }
         // Optional: the shortest plausible run, in seconds, before a score is accepted (at most RunModel::TTL).
         if (! array_key_exists('min_seconds', $scoring)) {
             return;

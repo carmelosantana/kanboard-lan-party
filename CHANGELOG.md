@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A game shared with a paired host now has a **Shared** view on its page. It reads the paired host's board live
+  and shows which host reported each run and whether it was verified. Local standings stay the default and keep
+  working when the other host is out of reach.
+- Games can declare `scoring.display` so boards print a readable score, such as `61.1 WPM` instead of `611`.
+
 ## 0.7.0 — 2026-12-20
 
 - New game: **Rackrise**. Run one cage in a server farm: pick a site and a budget, fill the rack, keep it

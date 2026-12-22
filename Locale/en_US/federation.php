@@ -97,6 +97,13 @@ return [
 
     // Shared leaderboards, verification & moderation
     'scores.shared.heading' => 'Shared standings',
+    'scores.shared.view' => 'Standings',
+    'scores.shared.this_server' => 'This server',
+    'scores.shared.shared' => 'Shared',
+    'scores.shared.board' => 'Shared board',
+    'scores.shared.offline' => '%s is out of reach. Scores on this server are not affected.',
+    'scores.shared.not_sharing' => 'Your scores for this game stay on this server.',
+    'scores.shared.start' => 'Sharing settings',
     'scores.shared.intro' => 'Each reporting host keeps its own standing row per player. Verified badges apply only to individual runs checked by this board or an approved verifier for this game and ruleset.',
     'scores.shared.reported_by' => 'Reported by %s',
     'scores.shared.badge.verified' => 'Verified',

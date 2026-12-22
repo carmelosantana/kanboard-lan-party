@@ -297,6 +297,37 @@ final class SharedBoard extends Base
         return $this->rank($game,$board,$limit);
     }
 
+    /**
+     * A peer's own board, read live. Null when the peer is not asked or does not answer.
+     * Ranks are counted here and a row with any unexpected value is left out.
+     */
+    public function peerBoard(string $peer, array $board, int $limit): ?array
+    {
+        $game = is_string($board['game_id'] ?? null) ? $this->game($peer,$board['game_id']) : null;
+        if (!$this->validQuery($board,$game)) {
+            return null;
+        }
+        $reply = $this->lanpartyDirectory->request($peer,'score.list',$board);
+        if (($reply['ok'] ?? false) !== true || !is_array($reply['rows'] ?? null)) {
+            return null;
+        }
+        $rows = [];
+        foreach ($reply['rows'] as $row) {
+            if (count($rows) >= $limit) {
+                break;
+            }
+            if (is_array($row) && is_string($row['id'] ?? null) && preg_match('/^[a-f0-9]{64}$/D',$row['id'])
+                && is_string($row['origin'] ?? null) && PeerTransport::validOrigin($row['origin'])
+                && self::validText($row['name'] ?? null,255) && is_bool($row['verified'] ?? null)
+                && is_int($row['score'] ?? null) && $row['score'] <= $game['scoring']['max']
+                && is_int($row['finished_at'] ?? null)) {
+                $rows[] = ['rank'=>count($rows)+1]
+                    + array_intersect_key($row,array_flip(['id','origin','name','score','finished_at','verified']));
+            }
+        }
+        return $rows;
+    }
+
     public function standings(): array
     {
         $boards = [];
@@ -305,7 +336,7 @@ final class SharedBoard extends Base
             foreach ($scoring['modes'] ?: [['id'=>'','label'=>'']] as $mode) {
                 foreach (['humans','bots'] as $list) {
                     $key = ['game_id'=>$id,'mode'=>$mode['id'],'list'=>$list,'ruleset'=>$scoring['ruleset']];
-                    $boards[] = $key + ['title'=>$game['title'],'unit'=>$scoring['unit'],'label'=>$mode['label'],
+                    $boards[] = $key + ['title'=>$game['title'],'scoring'=>$scoring,'unit'=>$scoring['unit'],'label'=>$mode['label'],
                         'rows'=>$this->rank($game,$key,100)];
                 }
             }
