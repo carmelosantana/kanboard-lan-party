@@ -15,7 +15,7 @@ use Kanboard\Plugin\LanParty\Model\PeerTransport;
 use Kanboard\Plugin\LanParty\Model\PeerOutbox;
 use Kanboard\Plugin\LanParty\Model\ScoreService;
 
-use Kanboard\Plugin\LanParty\Model\{SharedBoard, Friendship, ActivityInbox, RoomService, GameAdapter};
+use Kanboard\Plugin\LanParty\Model\{SharedBoard, PeerReads, Friendship, ActivityInbox, RoomService, GameAdapter};
 use Kanboard\Plugin\Presence\Model\PresenceSettings;
 
 class Plugin extends Base
@@ -97,6 +97,7 @@ class Plugin extends Base
         );
         $this->route->addRoute('lanparty/sync/update', 'LanPartySyncController', 'update', 'LanParty');
         $this->route->addRoute('lanparty/sync/:slug', 'LanPartySyncController', 'index', 'LanParty');
+        $this->container['lanpartyPeerReads'] = fn () => new PeerReads(CACHE_DIR.'/lanparty');
         $this->container['lanpartySharedBoard'] = fn ($c) => new SharedBoard($c);
         $this->container['lanpartyFriends'] = fn ($c) => new Friendship($c['lanpartyPeers'], $c['lanpartyDirectory']);
         $this->container['lanpartyRooms'] = fn ($c) => new RoomService(
@@ -183,7 +184,7 @@ class Plugin extends Base
     public function getPluginName(): string        { return 'LanParty'; }
     public function getPluginDescription(): string { return t('A game launcher with leaderboards and challenges for your team.'); }
     public function getPluginAuthor(): string      { return 'Carmelo Santana'; }
-    public function getPluginVersion(): string     { return '0.7.0'; }
+    public function getPluginVersion(): string     { return '0.8.0'; }
     public function getPluginHomepage(): string    { return 'https://github.com/carmelosantana/kanboard-lan-party'; }
     public function getCompatibleVersion(): string { return '>=1.2.47'; }
 }

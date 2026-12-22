@@ -3,7 +3,7 @@
         <img data-slot="media-hero-art" src="<?= $this->text->e($this->url->dir().$game['base_url'].($game['art']['hero'] ?? $game['art']['cover'])) ?>" alt="">
         <div data-slot="media-hero-body">
             <?php if ($challenge !== null && $challenge['best'] !== null): ?>
-                <?= $this->lanpartyKit->callout(e('Beat %s’s best: %s', $challenge['name'], $challenge['best']), e('Level %s · Seed %s', $challenge['level'], $challenge['seed']), 'info') ?>
+                <?= $this->lanpartyKit->callout(e('Beat %s’s best: %s', $challenge['name'], $this->lanpartyKit->score($game['scoring'], (int) $challenge['best'])), e('Level %s · Seed %s', $challenge['level'], $challenge['seed']), 'info') ?>
             <?php endif ?>
             <h2><?= $this->text->e($game['title']) ?></h2>
             <?php if (! empty($game['tagline'])): ?>
@@ -41,6 +41,8 @@
     <?php if ($board !== null): ?>
         <section>
             <h3><?= t('Leaderboard') ?></h3>
+            <?php $shared = $board['shared'] ?>
+            <?php if ($shared === null): ?>
             <form method="get" action="<?= $this->text->e($board['path']) ?>">
                 <?php foreach (array_diff_key($board['params'], ['season' => true]) as $name => $value): ?>
                     <input type="hidden" name="<?= $this->text->e($name) ?>" value="<?= $this->text->e($value) ?>">
@@ -55,6 +57,7 @@
                     <button type="submit" class="btn btn-blue"><?= t('Apply') ?></button>
                 </div>
             </form>
+            <?php endif ?>
             <?php
             $filterParams = $board['params'];
             if ($board['selected']['mode'] === '') {
@@ -63,14 +66,14 @@
             ?>
             <div data-slot="toolbar">
                 <div data-slot="toolbar-filters">
-                    <?php foreach (['mode' => t('Leaderboard mode'), 'list' => t('List'), 'period' => t('Period')] as $key => $name): ?>
+                    <?php foreach (['view' => $board['tabs']['view']['label'] ?? '', 'board' => $board['tabs']['board']['label'] ?? '', 'mode' => t('Leaderboard mode'), 'list' => t('List'), 'period' => t('Period')] as $key => $name): ?>
                         <?php
-                        $choices = $board['tabs'][$key]['choices'];
+                        $choices = $board['tabs'][$key]['choices'] ?? [];
                         if (count($choices) <= 1) {
                             continue;
                         }
                         ?>
-                        <nav data-slot="segmented" aria-label="<?= $name ?>">
+                        <nav data-slot="segmented" aria-label="<?= $this->text->e($name) ?>">
                             <?php foreach ($choices as $value => $label): ?>
                                 <?php $query = http_build_query(array_replace($filterParams, [$key => $value])); ?>
                                 <a href="<?= $this->text->e($board['path'].'?'.$query) ?>"<?= $value === $board['selected'][$key] ? ' aria-current="page"' : '' ?>><?= $this->text->e($label) ?></a>
@@ -79,7 +82,32 @@
                     <?php endforeach ?>
                 </div>
             </div>
-            <?php if ($board['rows'] === []): ?>
+            <?php if ($shared !== null): ?>
+                <?php if (! $shared['sharing']): ?>
+                    <p><?= $this->text->e($shared['copy']['scores.shared.not_sharing']) ?>
+                        <?= $this->url->link($this->text->e($shared['copy']['scores.shared.start']), 'LanPartyIdentityController', 'index', ['plugin' => 'LanParty']) ?></p>
+                <?php endif ?>
+                <?php if ($shared['theirs'] && $shared['rows']): ?>
+                    <p><?= $this->text->e(sprintf($shared['copy']['scores.shared.theirs'], $shared['board'])) ?></p>
+                <?php endif ?>
+                <?php $verified = $shared['theirs'] ? sprintf($shared['copy']['scores.shared.badge.verified_by'], $shared['board']) : $shared['copy']['scores.shared.badge.verified'] ?>
+                <?php if ($shared['rows'] === null): ?>
+                    <p role="status"><?= $this->text->e(sprintf($shared['copy']['scores.shared.offline'], $shared['board'])) ?></p>
+                <?php elseif ($shared['rows'] === []): ?>
+                    <?= $this->lanpartyKit->empty(t('No scores yet'), '') ?>
+                <?php else: ?>
+                    <table>
+                        <?php foreach ($shared['rows'] as $row): ?>
+                            <tr>
+                                <td data-col="rank"><?= (int) $row['rank'] ?></td>
+                                <td data-col="name"><?= $this->text->e($row['name']) ?><br>
+                                    <?= $this->lanpartyKit->pill($row['verified'] ? $verified : $shared['copy']['scores.shared.badge.server_reported']) ?> <small><?= $this->text->e(sprintf($shared['copy']['scores.shared.reported_by'], $row['origin'])) ?></small></td>
+                                <td data-col="score"><?= $this->text->e($this->lanpartyKit->score($game['scoring'], (int) $row['score'])) ?></td>
+                            </tr>
+                        <?php endforeach ?>
+                    </table>
+                <?php endif ?>
+            <?php elseif ($board['rows'] === []): ?>
                 <?= $this->lanpartyKit->empty(t('No scores yet'), '') ?>
             <?php else: ?>
                 <table>
@@ -87,7 +115,7 @@
                         <tr>
                             <td data-col="rank"><?= (int) $row['rank'] ?></td>
                             <td data-col="name"><?= $this->text->e($row['name']) ?><?php if ($row['trust'] === 'client'): ?> <?= $this->lanpartyKit->pill(t('Unverified')) ?><?php endif ?><?php if ($row['is_admin']): ?> <?= $this->lanpartyKit->pill(t('Admin')) ?><?php endif ?></td>
-                            <td data-col="score"><?= (int) $row['score'] ?></td>
+                            <td data-col="score"><?= $this->text->e($this->lanpartyKit->score($game['scoring'], (int) $row['score'])) ?></td>
                         </tr>
                     <?php endforeach ?>
                 </table>

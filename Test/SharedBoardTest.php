@@ -2,8 +2,8 @@
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/EndpointHarness.php';
 
-use Kanboard\Plugin\LanParty\Model\{GameRegistry, PeerDirectory, PeerDispatcher, PeerTransport, SharedBoard};
-use Kanboard\Plugin\LanParty\Controller\{LanPartyIdentityController, LanPartyPeersController, ScoresController};
+use Kanboard\Plugin\LanParty\Model\{GameRegistry, PeerDirectory, PeerDispatcher, PeerReads, PeerTransport, SharedBoard};
+use Kanboard\Plugin\LanParty\Controller\{LanPartyIdentityController, LanPartyPeersController, LauncherController, ScoresController};
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Plugin\LanParty\Plugin;
 use KanboardTests\units\Base;
@@ -19,10 +19,16 @@ final class SharedBoardTest extends Base
     private PeerDispatcher $peerDispatcher;
     private SharedBoard $board;
     private array $game;
+    private array $asked = [];
+    private array $folders = [];
 
     protected function tearDown(): void
     {
         unset($this->peerDispatcher,$this->board);
+        foreach ($this->folders as $folder) {
+            array_map('unlink',glob($folder.'/*'));
+            @rmdir($folder);
+        }
         $this->tearDownEndpoints();
     }
 
@@ -288,6 +294,153 @@ final class SharedBoardTest extends Base
         $this->post($fields);
         $this->renderPage(ScoresController::class);
         $this->assertSame(2,(int) $this->board->moderation()[0]['reported_by']);
+    }
+
+    /** Answer score.list as peer B's own board. Null means B is unreachable. */
+    private function peerAnswers(?array $rows): void
+    {
+        $registry = $this->container['gameRegistry'];
+        unset($this->container['lanpartyDirectory'],$this->container['lanpartySharedBoard'],$this->container['lanpartyPeerReads']);
+        $this->folders[] = $folder = sys_get_temp_dir().'/peer-reads-'.bin2hex(random_bytes(6));
+        $this->container['lanpartyPeerReads'] = new PeerReads($folder);
+        $this->asked = [];
+        $this->container['lanpartyDirectory'] = new PeerDirectory($this->container['lanpartyPeers'],self::A,
+            new PeerTransport(self::A,function ($to,$body) use ($rows) {
+                $this->asked[] = json_decode($body,true);
+                return $rows === null ? ['error'=>'unavailable'] : ['ok'=>true,'rows'=>$rows];
+            }),fn () => $registry->all());
+        $this->container['lanpartySharedBoard'] = fn ($c) => new SharedBoard($c);
+        $this->board = $this->container['lanpartySharedBoard'];
+    }
+
+    private static function peerRow(array $fields = []): array
+    {
+        return $fields+['rank'=>1,'id'=>str_repeat('a',64),'origin'=>'https://c.example','name'=>'Cyd','score'=>950,
+            'finished_at'=>100,'verified'=>true];
+    }
+
+    public function testAPeersBoardIsReadLiveAndEveryRowIsChecked(): void
+    {
+        $this->peerAnswers([
+            self::peerRow(['rank'=>7]),
+            self::peerRow(['name'=>"bad\nname"]),
+            self::peerRow(['score'=>PHP_INT_MAX]),
+            self::peerRow(['origin'=>'javascript:alert(1)']),
+            self::peerRow(['id'=>'x']),
+            self::peerRow(['verified'=>'yes']),
+            'not a row',
+            self::peerRow(['id'=>str_repeat('b',64),'name'=>'Dee','score'=>900,'verified'=>false,'extra'=>'dropped']),
+        ]);
+        $rows = $this->board->peerBoard(self::B,self::BOARD,10);
+        $this->assertSame([1,2],array_column($rows,'rank'));
+        $this->assertSame(['Cyd','Dee'],array_column($rows,'name'));
+        $this->assertSame([true,false],array_column($rows,'verified'));
+        $this->assertArrayNotHasKey('extra',$rows[1]);
+        $this->assertSame('score.list',$this->asked[0]['operation']);
+        $this->assertEquals(self::BOARD,$this->asked[0]['payload']);
+        $this->assertCount(1,$this->board->peerBoard(self::B,self::BOARD,1));
+        $this->assertCount(1,$this->asked,'A repeat read reuses the answer');
+    }
+
+    public function testAPeersBoardIsOnlyAskedForWithAnActiveMapping(): void
+    {
+        $this->peerAnswers([self::peerRow()]);
+        $this->assertNull($this->board->peerBoard('https://c.example',self::BOARD,10));
+        $this->assertNull($this->board->peerBoard(self::B,['mode'=>'other']+self::BOARD,10));
+        $this->container['lanpartyDirectory']->map(self::B,'arcade',self::GAME,['save/1']);
+        $this->assertNull($this->board->peerBoard(self::B,self::BOARD,10));
+        $this->assertSame([],$this->asked);
+        $this->container['lanpartyDirectory']->map(self::B,'arcade',self::GAME,['score/1']);
+        $this->peerAnswers(null);
+        $this->assertNull($this->board->peerBoard(self::B,self::BOARD,10));
+        $this->assertCount(1,$this->asked);
+    }
+
+    public function testGamePageShowsLocalFirstAndASharedView(): void
+    {
+        $this->peerAnswers([self::peerRow(['name'=>'<Cyd>']),
+            self::peerRow(['id'=>str_repeat('b',64),'name'=>'Dee','score'=>900,'verified'=>false])]);
+        $this->container['lanpartyScores']->record('arcade',2,611,['run_ref'=>'mine']);
+        $this->get(['slug'=>'arcade']);
+        $local = $this->renderPage(LauncherController::class,'game');
+        $this->assertStringContainsString('<td data-col="score">611</td>',$local);
+        $this->assertStringNotContainsString('Cyd',$local);
+        $this->assertSame([],$this->asked,'Opening the game page never waits for a peer');
+
+        $this->get(['slug'=>'arcade','view'=>'shared','period'=>'week']);
+        $html = $this->renderPage(LauncherController::class,'game');
+        $this->assertCount(1,$this->asked);
+        foreach (['&lt;Cyd&gt;','Dee','Reported by https://c.example','>Verified by b.example</span>','>Server-reported</span>',
+            'This board belongs to b.example',
+            '<td data-col="score">950</td>'] as $text) {
+            $this->assertStringContainsString($text,$html);
+        }
+        $this->assertStringNotContainsString('<Cyd>',$html);
+        $this->assertStringNotContainsString('<td data-col="score">611</td>',$html);
+        $this->assertStringContainsString('stay on this server',$html,'A player who has not shared is told so');
+        $document = \Dom\HTMLDocument::createFromString($html,LIBXML_NOERROR);
+        $links = [];
+        foreach ($document->querySelectorAll('nav[data-slot="segmented"]') as $nav) {
+            foreach ($nav->querySelectorAll('a') as $link) {
+                parse_str(parse_url($link->getAttribute('href'),PHP_URL_QUERY),$params);
+                $links[$nav->getAttribute('aria-label')][trim($link->textContent)] = $params;
+            }
+        }
+        $this->assertSame(['Standings','Shared board','List'],array_keys($links));
+        $this->assertSame(['b.example','This server'],array_keys($links['Shared board']));
+        $this->assertSame('week',$links['Standings']['This server']['period'],'Filters survive the trip');
+        $this->assertSame('shared',$links['List']['Bots']['view']);
+
+        $this->board->allow(2,self::GAME,true);
+        $this->get(['slug'=>'arcade','view'=>'shared']);
+        $this->assertStringNotContainsString('stay on this server',$this->renderPage(LauncherController::class,'game'));
+    }
+
+    public function testOwnSharedBoardNeedsNoPeerRequest(): void
+    {
+        $this->send('score.report',$this->report('theirs',['name'=>'River']));
+        $this->peerAnswers(null);
+        $this->get(['slug'=>'arcade','view'=>'shared','board'=>self::A]);
+        $id = $this->board->top(self::BOARD)[0]['id'];
+        $this->board->verify($id,"Watched the recording");
+        $html = $this->renderPage(LauncherController::class,'game');
+        $this->assertStringContainsString('River',$html);
+        $this->assertStringContainsString('>Verified</span>',$html,'Only checks made here get the plain badge');
+        $this->assertStringNotContainsString('This board belongs to',$html);
+        $this->assertSame([],$this->asked);
+    }
+
+    public function testAnUnreachablePeerSaysSoAndLeavesLocalScoresAWayBack(): void
+    {
+        $this->peerAnswers(null);
+        $this->get(['slug'=>'arcade','view'=>'shared']);
+        $html = $this->renderPage(LauncherController::class,'game');
+        $this->assertStringContainsString('b.example is out of reach',$html);
+        $this->assertStringNotContainsString('No scores yet',$html);
+        $this->assertStringContainsString('>This server</a>',$html);
+    }
+
+    public function testAGameWithoutASharedMappingHasNoSharedView(): void
+    {
+        $this->container['lanpartyDirectory']->map(self::B,'arcade','',[]);
+        $this->get(['slug'=>'arcade','view'=>'shared']);
+        $html = $this->renderPage(LauncherController::class,'game');
+        $this->assertStringNotContainsString('aria-label="Standings"',$html);
+        $this->assertStringContainsString('No scores yet',$html);
+    }
+
+    public function testScoresUseTheManifestsReadableUnit(): void
+    {
+        $this->game['scoring']['display'] = ['decimals'=>1,'unit'=>'WPM'];
+        $this->container['lanpartyScores']->record('arcade',2,611,['run_ref'=>'readable']);
+        $this->get(['slug'=>'arcade']);
+        $this->assertStringContainsString('<td data-col="score">61.1 WPM</td>',$this->renderPage(LauncherController::class,'game'));
+        $this->get([]);
+        $this->assertStringContainsString('<td data-col="score">61.1 WPM</td>',$this->renderPage(ScoresController::class));
+        $this->board->allow(2,self::GAME,true);
+        $this->container['lanpartyScores']->record('arcade',2,620,['run_ref'=>'shared-readable']);
+        $this->get(['shared'=>'1']);
+        $this->assertStringContainsString('62.0 WPM',$this->renderPage(ScoresController::class));
     }
 
     public function testOnlyAdminsCanChangeVerifierPolicyCheckOrDelistRuns(): void

@@ -48,6 +48,14 @@ class LanPartyKitHelper extends Base
             : $this->template->render('LanParty:fallback/empty', compact('title', 'body', 'actionHtml'));
     }
 
+    /** A stored score is an integer. scoring.display says how a person should read it. */
+    public function score(array $scoring, int $score): string
+    {
+        $display = $scoring['display'] ?? null;
+        return $display === null ? (string) $score
+            : number_format($score / 10 ** $display['decimals'], $display['decimals'], '.', '').' '.$display['unit'];
+    }
+
     public function pill(string $label, string $tone = 'neutral'): string
     {
         return $this->kit()
