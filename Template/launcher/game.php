@@ -87,6 +87,10 @@
                     <p><?= $this->text->e($shared['copy']['scores.shared.not_sharing']) ?>
                         <?= $this->url->link($this->text->e($shared['copy']['scores.shared.start']), 'LanPartyIdentityController', 'index', ['plugin' => 'LanParty']) ?></p>
                 <?php endif ?>
+                <?php if ($shared['theirs'] && $shared['rows']): ?>
+                    <p><?= $this->text->e(sprintf($shared['copy']['scores.shared.theirs'], $shared['board'])) ?></p>
+                <?php endif ?>
+                <?php $verified = $shared['theirs'] ? sprintf($shared['copy']['scores.shared.badge.verified_by'], $shared['board']) : $shared['copy']['scores.shared.badge.verified'] ?>
                 <?php if ($shared['rows'] === null): ?>
                     <p role="status"><?= $this->text->e(sprintf($shared['copy']['scores.shared.offline'], $shared['board'])) ?></p>
                 <?php elseif ($shared['rows'] === []): ?>
@@ -97,7 +101,7 @@
                             <tr>
                                 <td data-col="rank"><?= (int) $row['rank'] ?></td>
                                 <td data-col="name"><?= $this->text->e($row['name']) ?><br>
-                                    <?= $this->lanpartyKit->pill($shared['copy'][$row['verified'] ? 'scores.shared.badge.verified' : 'scores.shared.badge.server_reported']) ?> <small><?= $this->text->e(sprintf($shared['copy']['scores.shared.reported_by'], $row['origin'])) ?></small></td>
+                                    <?= $this->lanpartyKit->pill($row['verified'] ? $verified : $shared['copy']['scores.shared.badge.server_reported']) ?> <small><?= $this->text->e(sprintf($shared['copy']['scores.shared.reported_by'], $row['origin'])) ?></small></td>
                                 <td data-col="score"><?= $this->text->e($this->lanpartyKit->score($game['scoring'], (int) $row['score'])) ?></td>
                             </tr>
                         <?php endforeach ?>

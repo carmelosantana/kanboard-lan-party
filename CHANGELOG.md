@@ -3,8 +3,9 @@
 ## 0.8.0 — 2026-12-22
 
 - A game shared with a paired host now has a **Shared** view on its page. It reads the paired host's board live
-  and shows which host reported each run and whether it was verified. Local standings stay the default and keep
-  working when the other host is out of reach.
+  and shows which host reported each run and whether that board verified it. Local standings stay the default and
+  keep working when the other host is out of reach. However many people look, the other host gets one request at a
+  time.
 - Games can declare `scoring.display` so boards print a readable score, such as `61.1 WPM` instead of `611`.
 
 ## 0.7.0 — 2026-12-20

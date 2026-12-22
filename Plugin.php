@@ -15,7 +15,7 @@ use Kanboard\Plugin\LanParty\Model\PeerTransport;
 use Kanboard\Plugin\LanParty\Model\PeerOutbox;
 use Kanboard\Plugin\LanParty\Model\ScoreService;
 
-use Kanboard\Plugin\LanParty\Model\{SharedBoard, Friendship, ActivityInbox, RoomService, GameAdapter};
+use Kanboard\Plugin\LanParty\Model\{SharedBoard, PeerReads, Friendship, ActivityInbox, RoomService, GameAdapter};
 use Kanboard\Plugin\Presence\Model\PresenceSettings;
 
 class Plugin extends Base
@@ -97,6 +97,7 @@ class Plugin extends Base
         );
         $this->route->addRoute('lanparty/sync/update', 'LanPartySyncController', 'update', 'LanParty');
         $this->route->addRoute('lanparty/sync/:slug', 'LanPartySyncController', 'index', 'LanParty');
+        $this->container['lanpartyPeerReads'] = fn () => new PeerReads(CACHE_DIR.'/lanparty');
         $this->container['lanpartySharedBoard'] = fn ($c) => new SharedBoard($c);
         $this->container['lanpartyFriends'] = fn ($c) => new Friendship($c['lanpartyPeers'], $c['lanpartyDirectory']);
         $this->container['lanpartyRooms'] = fn ($c) => new RoomService(

@@ -107,6 +107,8 @@ return [
     'scores.shared.intro' => 'Each reporting host keeps its own standing row per player. Verified badges apply only to individual runs checked by this board or an approved verifier for this game and ruleset.',
     'scores.shared.reported_by' => 'Reported by %s',
     'scores.shared.badge.verified' => 'Verified',
+    'scores.shared.badge.verified_by' => 'Verified by %s',
+    'scores.shared.theirs' => 'This board belongs to %s, which decides what it lists and verifies.',
     'scores.shared.badge.server_reported' => 'Server-reported',
     'scores.shared.badge.unverified_local' => 'Unverified (local only)',
     'scores.shared.browser_local_note' => 'Browser-reported scores stay on this host and are never exported to shared boards.',

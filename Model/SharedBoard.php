@@ -298,7 +298,8 @@ final class SharedBoard extends Base
     }
 
     /**
-     * A peer's own board, read live. Null when the peer is not asked or does not answer.
+     * A peer's own board, at most a few seconds old. Null when the peer is not asked or does not answer.
+     * Its names, origins and checks are the peer's word. Show them as that, never as this host's.
      * Ranks are counted here and a row with any unexpected value is left out.
      */
     public function peerBoard(string $peer, array $board, int $limit): ?array
@@ -307,13 +308,19 @@ final class SharedBoard extends Base
         if (!$this->validQuery($board,$game)) {
             return null;
         }
+        $rows = $this->lanpartyPeerReads->read($peer,$board,fn () => $this->askPeer($peer,$board,$game));
+        return $rows === null ? null : array_slice($rows,0,$limit);
+    }
+
+    private function askPeer(string $peer, array $board, array $game): ?array
+    {
         $reply = $this->lanpartyDirectory->request($peer,'score.list',$board);
         if (($reply['ok'] ?? false) !== true || !is_array($reply['rows'] ?? null)) {
             return null;
         }
         $rows = [];
         foreach ($reply['rows'] as $row) {
-            if (count($rows) >= $limit) {
+            if (count($rows) >= 100) {
                 break;
             }
             if (is_array($row) && is_string($row['id'] ?? null) && preg_match('/^[a-f0-9]{64}$/D',$row['id'])

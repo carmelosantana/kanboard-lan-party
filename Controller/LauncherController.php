@@ -144,6 +144,7 @@ class LauncherController extends BaseController
                 $query = ['game_id' => $sharedBoards['game_id'], 'ruleset' => $game['scoring']['ruleset'],
                     'mode' => $selected['mode'], 'list' => $selected['list']];
                 $shared = ['copy' => $copy, 'sharing' => $sharedBoards['sharing'], 'board' => $sharedBoards['choices'][$selected['board']],
+                    'theirs' => $selected['board'] !== $this->lanpartyDirectory->origin,
                     'rows' => $selected['board'] === $this->lanpartyDirectory->origin
                         ? $this->lanpartySharedBoard->top($query, 10)
                         : $this->lanpartySharedBoard->peerBoard($selected['board'], $query, 10)];

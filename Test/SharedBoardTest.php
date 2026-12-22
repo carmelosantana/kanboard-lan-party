@@ -2,7 +2,7 @@
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/EndpointHarness.php';
 
-use Kanboard\Plugin\LanParty\Model\{GameRegistry, PeerDirectory, PeerDispatcher, PeerTransport, SharedBoard};
+use Kanboard\Plugin\LanParty\Model\{GameRegistry, PeerDirectory, PeerDispatcher, PeerReads, PeerTransport, SharedBoard};
 use Kanboard\Plugin\LanParty\Controller\{LanPartyIdentityController, LanPartyPeersController, LauncherController, ScoresController};
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Plugin\LanParty\Plugin;
@@ -20,10 +20,15 @@ final class SharedBoardTest extends Base
     private SharedBoard $board;
     private array $game;
     private array $asked = [];
+    private array $folders = [];
 
     protected function tearDown(): void
     {
         unset($this->peerDispatcher,$this->board);
+        foreach ($this->folders as $folder) {
+            array_map('unlink',glob($folder.'/*'));
+            @rmdir($folder);
+        }
         $this->tearDownEndpoints();
     }
 
@@ -295,7 +300,9 @@ final class SharedBoardTest extends Base
     private function peerAnswers(?array $rows): void
     {
         $registry = $this->container['gameRegistry'];
-        unset($this->container['lanpartyDirectory'],$this->container['lanpartySharedBoard']);
+        unset($this->container['lanpartyDirectory'],$this->container['lanpartySharedBoard'],$this->container['lanpartyPeerReads']);
+        $this->folders[] = $folder = sys_get_temp_dir().'/peer-reads-'.bin2hex(random_bytes(6));
+        $this->container['lanpartyPeerReads'] = new PeerReads($folder);
         $this->asked = [];
         $this->container['lanpartyDirectory'] = new PeerDirectory($this->container['lanpartyPeers'],self::A,
             new PeerTransport(self::A,function ($to,$body) use ($rows) {
@@ -332,6 +339,7 @@ final class SharedBoardTest extends Base
         $this->assertSame('score.list',$this->asked[0]['operation']);
         $this->assertEquals(self::BOARD,$this->asked[0]['payload']);
         $this->assertCount(1,$this->board->peerBoard(self::B,self::BOARD,1));
+        $this->assertCount(1,$this->asked,'A repeat read reuses the answer');
     }
 
     public function testAPeersBoardIsOnlyAskedForWithAnActiveMapping(): void
@@ -362,7 +370,8 @@ final class SharedBoardTest extends Base
         $this->get(['slug'=>'arcade','view'=>'shared','period'=>'week']);
         $html = $this->renderPage(LauncherController::class,'game');
         $this->assertCount(1,$this->asked);
-        foreach (['&lt;Cyd&gt;','Dee','Reported by https://c.example','>Verified</span>','>Server-reported</span>',
+        foreach (['&lt;Cyd&gt;','Dee','Reported by https://c.example','>Verified by b.example</span>','>Server-reported</span>',
+            'This board belongs to b.example',
             '<td data-col="score">950</td>'] as $text) {
             $this->assertStringContainsString($text,$html);
         }
@@ -392,7 +401,12 @@ final class SharedBoardTest extends Base
         $this->send('score.report',$this->report('theirs',['name'=>'River']));
         $this->peerAnswers(null);
         $this->get(['slug'=>'arcade','view'=>'shared','board'=>self::A]);
-        $this->assertStringContainsString('River',$this->renderPage(LauncherController::class,'game'));
+        $id = $this->board->top(self::BOARD)[0]['id'];
+        $this->board->verify($id,"Watched the recording");
+        $html = $this->renderPage(LauncherController::class,'game');
+        $this->assertStringContainsString('River',$html);
+        $this->assertStringContainsString('>Verified</span>',$html,'Only checks made here get the plain badge');
+        $this->assertStringNotContainsString('This board belongs to',$html);
         $this->assertSame([],$this->asked);
     }
 
