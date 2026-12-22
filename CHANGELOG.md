@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-22
 
 - A game shared with a paired host now has a **Shared** view on its page. It reads the paired host's board live
   and shows which host reported each run and whether it was verified. Local standings stay the default and keep
